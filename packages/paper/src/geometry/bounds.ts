@@ -23,14 +23,26 @@ export function expandBounds(box: Bounds, padding: number): Bounds {
   return result;
 }
 
+// Reconstructing a maximum as origin + (max - origin) can round inward.
+// Accept a candidate that produces the very same stored extent, without
+// enlarging unrelated rectangles by an absolute or scene-wide epsilon.
+export function upperEdge(
+  origin: number,
+  extent: number,
+  candidate: number,
+): number {
+  const high = origin + extent;
+  return candidate > high && candidate - origin === extent ? candidate : high;
+}
+
 export function boundsOverlap(a: Bounds, b: Bounds): boolean {
   checkBox(a);
   checkBox(b);
   return (
-    a.x <= b.x + b.width &&
-    b.x <= a.x + a.width &&
-    a.y <= b.y + b.height &&
-    b.y <= a.y + a.height
+    a.x <= upperEdge(b.x, b.width, a.x) &&
+    b.x <= upperEdge(a.x, a.width, b.x) &&
+    a.y <= upperEdge(b.y, b.height, a.y) &&
+    b.y <= upperEdge(a.y, a.height, b.y)
   );
 }
 

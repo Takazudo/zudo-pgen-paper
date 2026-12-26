@@ -1,4 +1,3 @@
-import { PaperError } from "../errors.js";
 import type { Point } from "../types.js";
 import {
   distance,
@@ -7,6 +6,7 @@ import {
   mix,
   mixPoint,
   normalize,
+  pairBudget,
   point,
   subtract,
   type Contour,
@@ -25,7 +25,7 @@ function insideSpan(a: Point, b: Point, p: Point): boolean {
   );
 }
 
-function signedDistance(a: Point, b: Point) {
+function signedDistance(a: Point, b: Point, tolerance = Number.MAX_VALUE) {
   const v = normalize(subtract(b, a));
   return (p: Point) => {
     const u = v.x * finite(p.y - a.y),
@@ -33,7 +33,10 @@ function signedDistance(a: Point, b: Point) {
     // Suppress cancellation noise for collinear points, relative to the
     // products rather than a fixed threshold in drawing units.
     return Math.abs(u - w) <=
-      8 * Number.EPSILON * Math.max(Math.abs(u), Math.abs(w))
+      Math.min(
+        tolerance,
+        8 * Number.EPSILON * Math.max(Math.abs(u), Math.abs(w)),
+      )
       ? 0
       : finite(u - w);
   };
@@ -83,35 +86,60 @@ export function segmentIntersections(
 }
 
 /** Solve scalar Bernstein zeros on monotone intervals, including double roots. */
-function roots(a: number, b: number, c: number, d: number): number[] {
+function roots(
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+  tolerance: number,
+): number[] {
+  // A Bézier stays within its control hull, regardless of its dynamic range.
+  if (Math.min(a, b, c, d) > 0 || Math.max(a, b, c, d) < 0) return [];
   const evaluate = (t: number) => {
     const ab = mix(a, b, t),
       bc = mix(b, c, t),
       cd = mix(c, d, t);
     return mix(mix(ab, bc, t), mix(bc, cd, t), t);
   };
-  const epsilon =
-    16 *
-    Number.EPSILON *
-    Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
   const knots = [0, ...extrema(a, b, c, d).sort((x, y) => x - y), 1];
   const result: number[] = [];
-  const values = knots.map(evaluate);
+  const values = knots.map((t) => {
+    const value = evaluate(t);
+    // Endpoints are supplied exactly. Only interior extrema can need
+    // a rounding allowance to recover a double root. Weight the controls
+    // by their local contribution and respect the caller's tolerance.
+    if (t === 0 || t === 1) return value;
+    const u = 1 - t;
+    const error = 16 * Number.EPSILON;
+    const bound =
+      error * Math.abs(a) * u * u * u +
+      3 * error * Math.abs(b) * u * u * t +
+      3 * error * Math.abs(c) * u * t * t +
+      error * Math.abs(d) * t * t * t;
+    return Math.abs(value) <= Math.min(bound, tolerance) ? 0 : value;
+  });
   for (let i = 0; i < knots.length; i++) {
     const start = knots[i]!,
       end = knots[i + 1],
       value = values[i]!;
-    if (Math.abs(value) <= epsilon) result.push(start);
+    if (value === 0) result.push(start);
     else if (
       end !== undefined &&
-      Math.abs(values[i + 1]!) > epsilon &&
+      values[i + 1] !== 0 &&
       Math.sign(value) !== Math.sign(values[i + 1]!)
     ) {
       let lo = start,
         hi = end;
-      for (let k = 0; k < 54; k++) {
+      // Retain relative precision for roots very close to the start.
+      for (let k = 0; k < 108; k++) {
         const mid = (lo + hi) / 2;
-        if (Math.sign(evaluate(mid)) === Math.sign(value)) lo = mid;
+        if (mid === lo || mid === hi) break;
+        const v = evaluate(mid);
+        if (v === 0) {
+          lo = hi = mid;
+          break;
+        }
+        if (Math.sign(v) === Math.sign(value)) lo = mid;
         else hi = mid;
       }
       result.push((lo + hi) / 2);
@@ -120,43 +148,70 @@ function roots(a: number, b: number, c: number, d: number): number[] {
   return result;
 }
 
+// Solve from the endpoint closer to the target. Keeping a small parameter
+// instead of forming 1 - t preserves hits near the far end of a long curve.
+function rootPoints(
+  curve: Cubic,
+  h0: number,
+  h1: number,
+  h2: number,
+  h3: number,
+  tolerance: number,
+): Point[] {
+  if (Math.abs(h3) < Math.abs(h0)) {
+    const reversed: Cubic = [curve[3], curve[2], curve[1], curve[0]];
+    return roots(h3, h2, h1, h0, tolerance).map((t) => cubicAt(reversed, t));
+  }
+  return roots(h0, h1, h2, h3, tolerance).map((t) => cubicAt(curve, t));
+}
+
 // Bisection can leave a true endpoint contact a few ulps outside the span.
-// Scale the comparison to this curve, not to the user's flattening tolerance.
+// Cap the local rounding allowance by the requested spatial tolerance.
 function sameLocation(
   curve: Cubic,
   hit: Point,
   q: Point,
+  tolerance: number,
   epsilon = 32 * Number.EPSILON,
 ): boolean {
-  return (["x", "y"] as const).every((axis) => {
-    const scale = Math.max(...curve.map((p) => Math.abs(p[axis] - q[axis])));
-    return (
-      Math.abs(hit[axis] - q[axis]) <=
-      epsilon * finite(scale) + 2 * Number.EPSILON * Math.abs(q[axis])
-    );
-  });
+  return (
+    distance(hit, q) <= tolerance &&
+    (["x", "y"] as const).every((axis) => {
+      const scale = Math.max(...curve.map((p) => Math.abs(p[axis] - q[axis])));
+      return (
+        Math.abs(hit[axis] - q[axis]) <=
+        epsilon * finite(scale) + 2 * Number.EPSILON * Math.abs(q[axis])
+      );
+    })
+  );
 }
 
-function pointOnCurve(curve: Cubic, q: Point): boolean {
+function pointOnCurve(curve: Cubic, q: Point, tolerance: number): boolean {
   for (const axis of ["x", "y"] as const) {
     const [a, b, c, d] = curve;
-    const times = roots(
+    const hits = rootPoints(
+      curve,
       a[axis] - q[axis],
       b[axis] - q[axis],
       c[axis] - q[axis],
       d[axis] - q[axis],
+      tolerance,
     );
-    if (times.some((t) => sameLocation(curve, cubicAt(curve, t), q)))
-      return true;
+    if (hits.some((hit) => sameLocation(curve, hit, q, tolerance))) return true;
   }
   return false;
 }
 
-function curveHits(curve: Cubic, a: Point, b: Point): Point[] {
+function curveHits(
+  curve: Cubic,
+  a: Point,
+  b: Point,
+  tolerance: number,
+): Point[] {
   const [p, c1, c2, q] = curve;
   if (p.x === c1.x && p.y === c1.y && q.x === c2.x && q.y === c2.y)
     return segmentIntersections(p, q, a, b);
-  const signed = signedDistance(a, b);
+  const signed = signedDistance(a, b, tolerance);
   const h0 = signed(p),
     h1 = signed(c1),
     h2 = signed(c2),
@@ -170,16 +225,21 @@ function curveHits(curve: Cubic, a: Point, b: Point): Point[] {
     );
     return segmentIntersections(range[0]!, range[range.length - 1]!, a, b);
   }
-  return roots(h0, h1, h2, h3)
-    .map((t) => {
-      const hit = cubicAt(curve, t);
+  return rootPoints(curve, h0, h1, h2, h3, tolerance)
+    .map((hit) => {
       // Near a tangent a small error in signed distance can amplify into
       // a larger parameter error. Verify a nearby endpoint on both axes.
       for (const end of [a, b]) {
         if (
-          sameLocation(curve, hit, end) ||
-          (sameLocation(curve, hit, end, Math.sqrt(Number.EPSILON)) &&
-            pointOnCurve(curve, end))
+          sameLocation(curve, hit, end, tolerance) ||
+          (sameLocation(
+            curve,
+            hit,
+            end,
+            tolerance,
+            Math.sqrt(Number.EPSILON),
+          ) &&
+            pointOnCurve(curve, end, tolerance))
         )
           return point(end.x, end.y);
       }
@@ -187,6 +247,7 @@ function curveHits(curve: Cubic, a: Point, b: Point): Point[] {
     })
     .filter(
       (hit) =>
+        Math.abs(signed(hit)) <= tolerance &&
         hit[axis] >= Math.min(a[axis], b[axis]) &&
         hit[axis] <= Math.max(a[axis], b[axis]),
     );
@@ -210,22 +271,11 @@ function boundary(path: Contour, tolerance: number): Boundary {
   return { path, line, curved };
 }
 
-function pairBudget() {
-  let remaining = 2_000_000;
-  return (cost: number) => {
-    remaining -= cost;
-    if (remaining < 0)
-      throw new PaperError(
-        "LIMIT_EXCEEDED",
-        "Spatial comparison limit exceeded",
-      );
-  };
-}
-
 function* crossings(
   a: Boundary,
   b: Boundary,
   spend: (count: number) => void,
+  tolerance: number,
 ): Generator<Point> {
   // Iterate a singleton directly, even if it has unused relative handles.
   if (a.line.length === 1 || b.line.length === 1) {
@@ -234,7 +284,7 @@ function* crossings(
     if (a.curved && a.path.points.length > 1) {
       spend(a.path.points.length);
       for (const curve of segments(a.path)) {
-        if (pointOnCurve(curve, q)) {
+        if (pointOnCurve(curve, q, tolerance)) {
           yield q;
           return;
         }
@@ -259,7 +309,7 @@ function* crossings(
   for (const curve of segments(a.path)) {
     spend(b.line.length - 1);
     for (let i = 1; i < b.line.length; i++)
-      yield* curveHits(curve, b.line[i - 1]!, b.line[i]!);
+      yield* curveHits(curve, b.line[i - 1]!, b.line[i]!, tolerance);
   }
 }
 
@@ -270,7 +320,12 @@ export function pathIntersections(
   tolerance = defaultTolerance,
 ): Point[] {
   return unique(
-    crossings(boundary(a, tolerance), boundary(b, tolerance), pairBudget()),
+    crossings(
+      boundary(a, tolerance),
+      boundary(b, tolerance),
+      pairBudget(),
+      tolerance,
+    ),
   );
 }
 
@@ -333,8 +388,12 @@ export function pathsCollide(
   }
   for (const a of aLines)
     for (const b of bLines) {
-      if (!crossings(a, b, spend).next().done) return true;
-      if (a.curved && b.curved && !crossings(b, a, spend).next().done)
+      if (!crossings(a, b, spend, tolerance).next().done) return true;
+      if (
+        a.curved &&
+        b.curved &&
+        !crossings(b, a, spend, tolerance).next().done
+      )
         return true;
       if (clearance && (near(a.line, b.line) || near(b.line, a.line)))
         return true;

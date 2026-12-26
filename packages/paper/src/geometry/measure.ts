@@ -12,7 +12,7 @@ import {
   type Contour,
   type Vector,
 } from "./core.js";
-import { segments, split, type Cubic } from "./curves.js";
+import { cubicAt, segments, split, type Cubic } from "./curves.js";
 
 export interface PathSample {
   readonly point: Point;
@@ -53,13 +53,17 @@ const maxSplits = 65536;
 const maxDepth = 24;
 export const defaultTolerance = 0.01;
 
+function isLine([a, b, c, d]: Cubic): boolean {
+  return a.x === b.x && a.y === b.y && c.x === d.x && c.y === d.y;
+}
+
 function* pieces(path: Contour, tolerance: number): Generator<Cubic> {
   if (finite(tolerance) <= 0) invalid("Expected positive tolerance");
   let remaining = maxSplits;
   function* divide(curve: Cubic, depth: number): Generator<Cubic> {
     const [a, b, c, d] = curve;
     const chord = distance(a, d);
-    if (a.x === b.x && a.y === b.y && c.x === d.x && c.y === d.y) {
+    if (isLine(curve)) {
       if (chord > 0) yield curve;
       return;
     }
@@ -67,12 +71,14 @@ function* pieces(path: Contour, tolerance: number): Generator<Cubic> {
       finite(distance(a, b) + distance(b, c) + distance(c, d)) - chord;
     // A bound on both controls' distance to the finite chord covers loops,
     // unlike a bound on their distance to its infinite supporting line.
+    // A nonconstant loop must retain a traversal even below tolerance.
     if (
+      chord > 0 &&
       excess <= tolerance &&
       distance(b, closest(a, d, b)) <= tolerance &&
       distance(c, closest(a, d, c)) <= tolerance
     ) {
-      if (chord > 0) yield curve;
+      yield curve;
       return;
     }
     if (depth >= maxDepth || remaining-- === 0) {
@@ -111,10 +117,40 @@ function direction([a, b, c, d]: Cubic, t: number): Vector {
     cd = subtract(d, c);
   const derivative = mixPoint(mixPoint(ab, bc, t), mixPoint(bc, cd, t), t);
   if (derivative.x || derivative.y) return normalize(derivative);
-  // Coincident end controls have a zero first derivative.
-  const adjacent =
-    t === 0 ? subtract(c, a) : t === 1 ? subtract(d, b) : point(0, 0);
-  return normalize(adjacent.x || adjacent.y ? adjacent : subtract(d, a));
+  // Use the outgoing one-sided direction at a cusp and the incoming
+  // direction at the final endpoint. A stationary inflection uses the chord.
+  const second = mixPoint(subtract(bc, ab), subtract(cd, bc), t);
+  if (!second.x && !second.y) return normalize(subtract(d, a));
+  return normalize(t === 1 ? point(-second.x, -second.y) : second);
+}
+
+// The table estimates arc length using adaptive chords. The fraction along
+// a chord generally differs from the Bézier parameter, even on a flat curve.
+// Invert the projection before evaluating both the point and its derivative.
+function sampleEdge(curve: Cubic, fraction: number): PathSample {
+  const [a, , , d] = curve;
+  if (isLine(curve)) {
+    const tangent = normalize(subtract(d, a));
+    return {
+      point: mixPoint(a, d, fraction),
+      tangent,
+      normal: normal(tangent),
+    };
+  }
+  let t = fraction;
+  if (fraction > 0 && fraction < 1) {
+    let lo = 0,
+      hi = 1;
+    for (let i = 0; i < 54; i++) {
+      t = (lo + hi) / 2;
+      const u = projection(a, d, cubicAt(curve, t));
+      if (u === fraction || t === lo || t === hi) break;
+      if (u < fraction) lo = t;
+      else hi = t;
+    }
+  }
+  const tangent = direction(curve, t);
+  return { point: cubicAt(curve, t), tangent, normal: normal(tangent) };
 }
 
 /** Cache the length table for repeated binary searches over one contour. */
@@ -152,13 +188,9 @@ export function measurePath(
         else hi = mid;
       }
       const edge = edges[lo]!;
-      const t = s === length ? 1 : Math.min(1, (s - edge.start) / edge.length);
-      const tangent = direction(edge.curve, t);
-      return {
-        point: mixPoint(edge.curve[0], edge.curve[3], t),
-        tangent,
-        normal: normal(tangent),
-      };
+      const fraction =
+        s === length ? 1 : Math.min(1, (s - edge.start) / edge.length);
+      return sampleEdge(edge.curve, fraction);
     },
     nearest(query) {
       let best: NearestPoint = {

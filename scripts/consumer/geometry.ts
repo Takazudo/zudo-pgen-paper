@@ -1,3 +1,4 @@
+import "./geometry-regressions.js";
 import {
   createPaperRandom,
   createRandom,

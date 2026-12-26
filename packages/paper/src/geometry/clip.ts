@@ -7,10 +7,11 @@ import {
   mixPoint,
   normal,
   normalize,
+  pairBudget,
   subtract,
   type Contour,
 } from "./core.js";
-import { checkBox } from "./bounds.js";
+import { checkBox, upperEdge } from "./bounds.js";
 import { defaultTolerance, flattenPath } from "./measure.js";
 
 type Interval = readonly [number, number];
@@ -24,7 +25,11 @@ export function segmentInterval(a: Point, b: Point, box: Box): Interval | null {
     end = 1;
   for (const axis of ["x", "y"] as const) {
     const low = box[axis],
-      high = low + (axis === "x" ? box.width : box.height);
+      extent = axis === "x" ? box.width : box.height;
+    const high = Math.max(
+      upperEdge(low, extent, a[axis]),
+      upperEdge(low, extent, b[axis]),
+    );
     const v = axis === "x" ? dx : dy;
     if (!v) {
       if (a[axis] < low || a[axis] > high) return null;
@@ -44,9 +49,11 @@ function visible(
   b: Point,
   frame: Box,
   exclude: readonly Box[],
+  spend: (count: number) => void,
 ): Interval[] {
   const inside = segmentInterval(a, b, frame);
   if (!inside) return [];
+  spend(exclude.length);
   const cuts = exclude
     .map((box) => segmentInterval(a, b, box))
     .filter((hit) => hit !== null)
@@ -66,7 +73,8 @@ function visible(
 /**
  * Clip the path centerline, optionally cutting out obstacle rectangles.
  * Open fragments stay separate. Inset the frame and expand obstacles first
- * for stroke clearance. This is not filled-polygon Boolean clipping.
+ * for stroke clearance. Each segment reaching the frame spends one
+ * comparison per exclusion, up to 2,000,000 per call.
  */
 export function clipPath(
   path: Contour,
@@ -77,6 +85,7 @@ export function clipPath(
   checkBox(frame);
   for (const box of exclude) checkBox(box);
   const line = flattenPath(path, tolerance);
+  const spend = pairBudget();
   const pieces: Point[][] = [];
   let active: Point[] = [];
   function finish() {
@@ -86,7 +95,7 @@ export function clipPath(
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1]!,
       b = line[i]!;
-    const spans = visible(a, b, frame, exclude);
+    const spans = visible(a, b, frame, exclude, spend);
     if (!spans.length) finish();
     for (const [start, end] of spans) {
       if (start > 0) finish();

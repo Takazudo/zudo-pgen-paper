@@ -91,3 +91,16 @@ export function polar(radians: number, radius = 1): Vector {
   finite(radius);
   return point(radius * Math.cos(radians), radius * Math.sin(radians));
 }
+
+/** Count spatial pairs per operation, independent of whether they hit. */
+export function pairBudget() {
+  let remaining = 2_000_000;
+  return (cost: number) => {
+    remaining -= cost;
+    if (remaining < 0)
+      throw new PaperError(
+        "LIMIT_EXCEEDED",
+        "Spatial comparison limit exceeded",
+      );
+  };
+}
