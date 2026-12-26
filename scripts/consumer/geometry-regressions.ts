@@ -8,6 +8,7 @@ import {
   pathIntersections,
   pathsCollide,
   point,
+  segmentInterval,
   type Contour,
   type PathPoint,
 } from "@takazudo/zudo-pgen-paper";
@@ -52,6 +53,37 @@ if (
 ) {
   throw new Error("A distant control created a false intersection");
 }
+
+for (const s of [1e6, 1e15, 1e18]) {
+  const m = measurePath(open({ x: 0, y: 0, outDx: s }, point(2 * s, 0)));
+  for (const d of [0.1, 1, 10, 100]) {
+    if (m.at(d).point.x !== d)
+      throw new Error("Lost a short distance on a long cubic");
+  }
+  for (const curve of [
+    open({ x: 0, y: -s, outDy: s }, point(0, s)),
+    open(point(0, s), { x: 0, y: -s, inDy: s }),
+  ]) {
+    const hits = pathIntersections(curve, baseline, 1e-10);
+    if (
+      hits.length !== 1 ||
+      hits[0]?.x !== 0 ||
+      hits[0]?.y !== 0 ||
+      !pathsCollide([baseline], [curve], 0, 1e-10)
+    )
+      throw new Error("Lost an axis crossing after reversing a cubic");
+  }
+}
+
+const large = { x: -1e16, y: 0, width: 1e16, height: 4 };
+const a = point(1, 1),
+  b = point(1, 3);
+if (
+  boundsOverlap(large, pathBounds(open(a, b))) ||
+  segmentInterval(a, b, large) !== null ||
+  clipPath(open(a, b), large).length
+)
+  throw new Error("Exact cancellation moved a rectangle edge");
 
 const zigzag = Array.from({ length: 2002 }, (_, i) => point(i % 2, 0));
 const frame = { x: 0, y: 0, width: 1, height: 1 };

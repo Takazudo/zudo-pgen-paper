@@ -26,10 +26,7 @@ export function segmentInterval(a: Point, b: Point, box: Box): Interval | null {
   for (const axis of ["x", "y"] as const) {
     const low = box[axis],
       extent = axis === "x" ? box.width : box.height;
-    const high = Math.max(
-      upperEdge(low, extent, a[axis]),
-      upperEdge(low, extent, b[axis]),
-    );
+    const high = upperEdge(low, extent);
     const v = axis === "x" ? dx : dy;
     if (!v) {
       if (a[axis] < low || a[axis] > high) return null;

@@ -23,30 +23,52 @@ export function expandBounds(box: Bounds, padding: number): Bounds {
   return result;
 }
 
-// Reconstructing a maximum as origin + (max - origin) can round inward.
-// Accept a candidate that produces the very same stored extent, without
-// enlarging unrelated rectangles by an absolute or scene-wide epsilon.
-export function upperEdge(
-  origin: number,
-  extent: number,
-  candidate: number,
-): number {
-  const high = origin + extent;
-  return candidate > high && candidate - origin === extent ? candidate : high;
+// Adjacent binary64 value in the direction of positive infinity. Used only
+// when rounding has lost part of an enclosure.
+function nextUp(value: number): number {
+  if (value === 0) return Number.MIN_VALUE;
+  const number = new Float64Array([value]);
+  const bits = new BigUint64Array(number.buffer);
+  bits[0] = bits[0]! + (value > 0 ? 1n : -1n);
+  return finite(number[0]!);
+}
+
+// FastTwoSum recovers the rounding error of the upper edge. Round outward only
+// for an inexact sum rounded down. Exact cancellation (e.g. -s + s) stays 0.
+export function upperEdge(origin: number, extent: number): number {
+  const high = finite(origin + extent);
+  const remainder =
+    Math.abs(origin) >= extent
+      ? extent - (high - origin)
+      : origin - (high - extent);
+  if (remainder <= 0 || high === Number.MAX_VALUE) return high;
+  const adjacent = nextUp(high);
+  // Only recover a maximum that could have produced this stored extent.
+  return adjacent - origin === extent ? adjacent : high;
+}
+
+// If the subtraction itself lost the maximum, expand the computed extent
+// here, while both original coordinates are still available.
+function enclosingExtent(low: number, high: number): number {
+  const size = finite(high - low);
+  return upperEdge(low, size) < high ? nextUp(size) : size;
 }
 
 export function boundsOverlap(a: Bounds, b: Bounds): boolean {
   checkBox(a);
   checkBox(b);
   return (
-    a.x <= upperEdge(b.x, b.width, a.x) &&
-    b.x <= upperEdge(a.x, a.width, b.x) &&
-    a.y <= upperEdge(b.y, b.height, a.y) &&
-    b.y <= upperEdge(a.y, a.height, b.y)
+    a.x <= upperEdge(b.x, b.width) &&
+    b.x <= upperEdge(a.x, a.width) &&
+    a.y <= upperEdge(b.y, b.height) &&
+    b.y <= upperEdge(a.y, a.height)
   );
 }
 
-function enclose(points: Iterable<Point>): Bounds {
+function enclose(
+  points: Iterable<Point>,
+  extent: (low: number, high: number) => number,
+): Bounds {
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
@@ -61,8 +83,8 @@ function enclose(points: Iterable<Point>): Bounds {
   return {
     x: finite(left),
     y: finite(top),
-    width: finite(right - left),
-    height: finite(bottom - top),
+    width: extent(left, right),
+    height: extent(top, bottom),
   };
 }
 
@@ -74,7 +96,9 @@ export function controlBounds(points: readonly PathPoint[]): Bounds {
       yield* cubicControls(p, p);
     }
   }
-  return enclose(all());
+  // Interchange stores the nearest rounded dimensions. Keep those stable
+  // even when a conservative clipping box would need a larger extent.
+  return enclose(all(), (low, high) => finite(high - low));
 }
 
 /** Exact centerline extrema, optionally expanded for round joins and caps. */
@@ -90,7 +114,10 @@ export function pathBounds(path: Contour, strokeWidth = 0): Bounds {
       }
     }
   }
-  return expandBounds(enclose(criticalPoints()), strokeWidth / 2);
+  return expandBounds(
+    enclose(criticalPoints(), enclosingExtent),
+    strokeWidth / 2,
+  );
 }
 
 export function commandBounds(

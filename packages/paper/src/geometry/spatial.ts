@@ -4,14 +4,22 @@ import {
   finite,
   invalid,
   mix,
-  mixPoint,
   normalize,
   pairBudget,
   point,
   subtract,
   type Contour,
 } from "./core.js";
-import { cubicAt, extrema, segments, type Cubic } from "./curves.js";
+import {
+  bisect,
+  cubicAt,
+  cubicValue,
+  determinant,
+  extrema,
+  isLine,
+  segments,
+  type Cubic,
+} from "./curves.js";
 import { closest, defaultTolerance, flattenPath } from "./measure.js";
 
 export type FillRule = "evenodd" | "nonzero";
@@ -53,6 +61,32 @@ function unique(points: Iterable<Point>): Point[] {
   return result;
 }
 
+// The shorter segment may disappear entirely when translated by an
+// endpoint of a much longer diagonal. For close candidates on a diagonal,
+// compute both signs exactly and scale their magnitudes together. A common
+// shift preserves the ratio without converting an oversized integer to Infinity.
+function sides(a: Point, b: Point, c: Point, d: Point): [number, number] {
+  const signed = signedDistance(a, b),
+    u = signed(c),
+    v = signed(d);
+  const scale = Math.min(Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  if (
+    !scale ||
+    (u > 0 && v > 0) ||
+    (u < 0 && v < 0) ||
+    Math.min(Math.abs(u), Math.abs(v)) > scale
+  )
+    return [u, v];
+  const x = determinant(a, b, c),
+    y = determinant(a, b, d);
+  const shift = BigInt(
+    Math.max(0, x.toString(2).length - 1023, y.toString(2).length - 1023),
+  );
+  const scaled = (n: bigint) =>
+    n === 0n ? 0 : (n < 0n ? -1 : 1) * Number((n < 0n ? -n : n) >> shift || 1n);
+  return [scaled(x), scaled(y)];
+}
+
 /** Closed segments. A collinear overlap contributes its two distinct ends. */
 export function segmentIntersections(
   a: Point,
@@ -60,12 +94,8 @@ export function segmentIntersections(
   c: Point,
   d: Point,
 ): Point[] {
-  const ab = signedDistance(a, b),
-    cd = signedDistance(c, d);
-  const u = cd(a),
-    v = cd(b),
-    w = ab(c),
-    z = ab(d);
+  const [u, v] = sides(c, d, a, b),
+    [w, z] = sides(a, b, c, d);
   if (
     (u > 0 && v > 0) ||
     (u < 0 && v < 0) ||
@@ -81,8 +111,22 @@ export function segmentIntersections(
     if (!z && insideSpan(a, b, d)) hits.push(point(d.x, d.y));
     return unique(hits);
   }
-  const scale = Math.max(Math.abs(u), Math.abs(v));
-  return [mixPoint(a, b, u / scale / (u / scale - v / scale))];
+  // Interpolate each coordinate on the segment with the smaller span.
+  // In particular a horizontal or vertical constraint is then exact.
+  function coordinate(axis: "x" | "y") {
+    return Math.abs(b[axis] - a[axis]) <= Math.abs(d[axis] - c[axis])
+      ? interpolate(a[axis], b[axis], u, v)
+      : interpolate(c[axis], d[axis], w, z);
+  }
+  return [point(coordinate("x"), coordinate("y"))];
+}
+
+function interpolate(a: number, b: number, u: number, v: number): number {
+  // Opposite signs. Start from the closer endpoint so the smaller weight
+  // survives even when the larger one rounds to one.
+  if (Math.abs(u) > Math.abs(v)) return interpolate(b, a, v, u);
+  const ratio = Math.abs(u / v);
+  return mix(a, b, ratio / (1 + ratio));
 }
 
 /** Solve scalar Bernstein zeros on monotone intervals, including double roots. */
@@ -92,17 +136,12 @@ function roots(
   c: number,
   d: number,
   tolerance: number,
-): number[] {
+): { t: number; crossing: boolean }[] {
   // A Bézier stays within its control hull, regardless of its dynamic range.
   if (Math.min(a, b, c, d) > 0 || Math.max(a, b, c, d) < 0) return [];
-  const evaluate = (t: number) => {
-    const ab = mix(a, b, t),
-      bc = mix(b, c, t),
-      cd = mix(c, d, t);
-    return mix(mix(ab, bc, t), mix(bc, cd, t), t);
-  };
+  const evaluate = (t: number) => cubicValue(a, b, c, d, t);
   const knots = [0, ...extrema(a, b, c, d).sort((x, y) => x - y), 1];
-  const result: number[] = [];
+  const result: { t: number; crossing: boolean }[] = [];
   const values = knots.map((t) => {
     const value = evaluate(t);
     // Endpoints are supplied exactly. Only interior extrema can need
@@ -122,27 +161,13 @@ function roots(
     const start = knots[i]!,
       end = knots[i + 1],
       value = values[i]!;
-    if (value === 0) result.push(start);
+    if (value === 0) result.push({ t: start, crossing: false });
     else if (
       end !== undefined &&
       values[i + 1] !== 0 &&
       Math.sign(value) !== Math.sign(values[i + 1]!)
     ) {
-      let lo = start,
-        hi = end;
-      // Retain relative precision for roots very close to the start.
-      for (let k = 0; k < 108; k++) {
-        const mid = (lo + hi) / 2;
-        if (mid === lo || mid === hi) break;
-        const v = evaluate(mid);
-        if (v === 0) {
-          lo = hi = mid;
-          break;
-        }
-        if (Math.sign(v) === Math.sign(value)) lo = mid;
-        else hi = mid;
-      }
-      result.push((lo + hi) / 2);
+      result.push({ t: bisect(start, end, evaluate), crossing: true });
     }
   }
   return result;
@@ -157,12 +182,15 @@ function rootPoints(
   h2: number,
   h3: number,
   tolerance: number,
-): Point[] {
+): { hit: Point; crossing: boolean }[] {
   if (Math.abs(h3) < Math.abs(h0)) {
-    const reversed: Cubic = [curve[3], curve[2], curve[1], curve[0]];
-    return roots(h3, h2, h1, h0, tolerance).map((t) => cubicAt(reversed, t));
+    curve = [curve[3], curve[2], curve[1], curve[0]];
+    [h0, h1, h2, h3] = [h3, h2, h1, h0];
   }
-  return roots(h0, h1, h2, h3, tolerance).map((t) => cubicAt(curve, t));
+  return roots(h0, h1, h2, h3, tolerance).map(({ t, crossing }) => ({
+    hit: cubicAt(curve, t),
+    crossing,
+  }));
 }
 
 // Bisection can leave a true endpoint contact a few ulps outside the span.
@@ -187,6 +215,8 @@ function sameLocation(
 }
 
 function pointOnCurve(curve: Cubic, q: Point, tolerance: number): boolean {
+  if (isLine(curve))
+    return segmentIntersections(curve[0], curve[3], q, q).length > 0;
   for (const axis of ["x", "y"] as const) {
     const [a, b, c, d] = curve;
     const hits = rootPoints(
@@ -197,7 +227,17 @@ function pointOnCurve(curve: Cubic, q: Point, tolerance: number): boolean {
       d[axis] - q[axis],
       tolerance,
     );
-    if (hits.some((hit) => sameLocation(curve, hit, q, tolerance))) return true;
+    if (
+      hits.some(({ hit, crossing }) =>
+        sameLocation(
+          curve,
+          crossing ? { ...hit, [axis]: q[axis] } : hit,
+          q,
+          tolerance,
+        ),
+      )
+    )
+      return true;
   }
   return false;
 }
@@ -209,8 +249,7 @@ function curveHits(
   tolerance: number,
 ): Point[] {
   const [p, c1, c2, q] = curve;
-  if (p.x === c1.x && p.y === c1.y && q.x === c2.x && q.y === c2.y)
-    return segmentIntersections(p, q, a, b);
+  if (isLine(curve)) return segmentIntersections(p, q, a, b);
   const signed = signedDistance(a, b, tolerance);
   const h0 = signed(p),
     h1 = signed(c1),
@@ -226,7 +265,17 @@ function curveHits(
     return segmentIntersections(range[0]!, range[range.length - 1]!, a, b);
   }
   return rootPoints(curve, h0, h1, h2, h3, tolerance)
-    .map((hit) => {
+    .map(({ hit, crossing }) => {
+      // Opposite signs prove a crossing. Evaluating the nearest representable
+      // t can miss the supporting line by more than the requested tolerance.
+      // Recover the constrained coordinate from the line, without clamping
+      // the free coordinate to the finite segment or moving tangent candidates.
+      if (crossing && Math.abs(signed(hit)) > tolerance) {
+        const other = axis === "x" ? "y" : "x";
+        const t = (hit[axis] - a[axis]) / (b[axis] - a[axis]);
+        if (t >= 0 && t <= 1)
+          hit = { ...hit, [other]: mix(a[other], b[other], t) };
+      }
       // Near a tangent a small error in signed distance can amplify into
       // a larger parameter error. Verify a nearby endpoint on both axes.
       for (const end of [a, b]) {

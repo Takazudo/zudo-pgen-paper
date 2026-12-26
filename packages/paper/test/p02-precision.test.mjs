@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   boundsOverlap,
   clipPath,
+  controlBounds,
   createDrawing,
   measurePath,
   pathBounds,
@@ -88,6 +89,177 @@ test("large controls preserve true crossings and reject separated endpoints in b
       assert.equal(hits.length, y <= 0 ? 1 : 0);
       if (hits.length) assert.ok(Math.abs(hits[0].y) <= 1e-10);
       assert.equal(pathsCollide([baseline], [tall], 0, 1e-10), y <= 0);
+    }
+  }
+});
+
+test("distance samples retain small offsets on long nonuniform cubics", () => {
+  for (const s of [2 ** -500, 1e6, 1e15, 1e18, 2 ** 500]) {
+    for (const origin of [0, -s / 4]) {
+      for (const sign of [-1, 1]) {
+        const m = measurePath(
+          open(
+            { x: origin, y: 7, outDx: sign * s },
+            p(origin + sign * 2 * s, 7),
+          ),
+        );
+        for (const offset of [
+          0,
+          s / 64,
+          s,
+          2 * s,
+          ...(s >= 100 ? [0.1, 1, 10, 100] : []),
+        ]) {
+          const sample = m.at(offset);
+          assert.deepEqual(sample.point, p(origin + sign * offset, 7));
+          assert.deepEqual(sample.tangent, p(sign, 0));
+        }
+      }
+    }
+  }
+
+  // The diagonal is a 3-4-5 triangle. The slightly curved path projects
+  // onto a single horizontal chord and exercises parameter inversion.
+  for (const s of [2 ** 50, 2 ** 100, 2 ** 500]) {
+    const diagonal = measurePath(
+      open({ x: 0, y: 0, outDx: 3 * s, outDy: 4 * s }, p(6 * s, 8 * s)),
+    );
+    const almostFlat = measurePath(
+      open({ x: 0, y: 0, outDx: s, outDy: 0.001 }, p(2 * s, 0)),
+    );
+    const origin = 2 ** 50;
+    const translated = measurePath(
+      open({ x: origin, y: 7, outDx: s, outDy: 0.001 }, p(origin + 2 * s, 7)),
+    );
+    for (const d of [0.1, 1, 10, 100]) {
+      assert.equal(translated.at(d).point.x, origin + d);
+      const q = diagonal.at(d).point;
+      const error = 8 * Number.EPSILON * d;
+      assert.ok(Math.abs(q.x - (3 * d) / 5) <= error);
+      assert.ok(Math.abs(q.y - (4 * d) / 5) <= error);
+      assert.ok(Math.abs(almostFlat.at(d).point.x - d) <= error);
+    }
+  }
+});
+
+test("axis crossings survive reversal, translation and operand order", () => {
+  for (const s of [2 ** -500, 1e6, 1e15, 1e18, 2 ** 500]) {
+    for (const [x, y] of [
+      [0, 0],
+      [17, -s / 4],
+    ]) {
+      const low = p(x, y - s),
+        high = p(x, y + s);
+      const start = p(x - 1, y),
+        end = p(x + 1, y);
+      for (const curve of [
+        open({ ...low, outDy: s }, high),
+        open(high, { ...low, inDy: s }),
+      ]) {
+        for (const line of [open(start, end), open(end, start)]) {
+          for (const [a, b] of [
+            [curve, line],
+            [line, curve],
+          ]) {
+            assert.deepEqual(pathIntersections(a, b, 1e-10), [p(x, y)]);
+            assert.equal(pathsCollide([a], [b], 0, 1e-10), true);
+          }
+        }
+      }
+    }
+  }
+});
+
+test("a genuine cubic crossing stays on its finite segment at large scales", () => {
+  // With u = 1 - t the signed height is s * (1 - 3u² + u³).
+  const u = 1 + 2 * Math.cos((5 * Math.PI) / 9);
+  const dx = 0.001;
+  const expected = 3 * dx * (1 - u) * u * u;
+  const across = open(p(-1, 0), p(1, 0)),
+    outside = open(p(-1, 0), p(0, 0));
+  for (const s of [1e15, 1e18, 2 ** 500]) {
+    for (const curve of [
+      open({ x: 0, y: -s, outDx: dx, outDy: s }, p(0, s)),
+      open(p(0, s), { x: 0, y: -s, inDx: dx, inDy: s }),
+    ]) {
+      const hits = pathIntersections(curve, across);
+      assert.equal(hits.length, 1);
+      assert.ok(Math.abs(hits[0].x - expected) < 1e-17);
+      assert.ok(Math.abs(hits[0].y) <= 0.01);
+      assert.deepEqual(pathIntersections(curve, outside), []);
+    }
+  }
+});
+
+test("exact upper edges exclude outside points after large cancellation", () => {
+  for (const s of [2 ** -500, 1e16, 2 ** 100, 2 ** 500]) {
+    for (const edge of [0, -s / 4]) {
+      for (const swap of [false, true]) {
+        const pos = (x, y) => (swap ? p(y, x) : p(x, y));
+        const frame = {
+          ...pos(edge - s, 0),
+          width: swap ? 4 : s,
+          height: swap ? s : 4,
+        };
+        const gap = s === 1e16 ? 1 : s * 2 ** -54;
+        for (const x of [edge, edge + gap]) {
+          const a = pos(x, 1),
+            b = pos(x, 3),
+            path = open(a, b);
+          const inside = x === edge;
+          assert.equal(boundsOverlap(frame, pathBounds(path)), inside);
+          assert.equal(boundsOverlap(pathBounds(path), frame), inside);
+          assert.deepEqual(
+            segmentInterval(a, b, frame),
+            inside ? [0, 1] : null,
+          );
+          assert.deepEqual(
+            segmentInterval(b, a, frame),
+            inside ? [0, 1] : null,
+          );
+          assert.equal(clipPath(path, frame).length, inside ? 1 : 0);
+        }
+      }
+    }
+  }
+  // The true maximum must also survive conversion into origin + extent.
+  const path = open(p(-1e16, 1), p(1, 1), p(1, 3));
+  assert.equal(controlBounds(path.points).width, 1e16);
+  assert.equal(pathBounds(path).width, 1e16 + 2);
+  assert.equal(
+    boundsOverlap(
+      { x: 1e16, y: 0, width: 1, height: 2 },
+      { x: 1e16 + 2, y: 0, width: 0, height: 0 },
+    ),
+    false,
+  );
+  assert.deepEqual(
+    clipPath(path, pathBounds(path))[0].points,
+    path.points.map(({ x, y }) => p(x, y)),
+  );
+});
+
+test("short diagonals across long chords have exactly one contact", () => {
+  for (const s of [1e6, 1e15, 1e18, 2 ** 500]) {
+    for (const [x, y] of [
+      [1, 1],
+      [3, 4],
+      [-4, 3],
+    ]) {
+      const a = p(-x * s, -y * s),
+        b = p(x * s, y * s);
+      const line = open(p(-y, x), p(y, -x));
+      for (const curve of [
+        open({ ...a, outDx: x * s, outDy: y * s }, b),
+        open(b, { ...a, inDx: x * s, inDy: y * s }),
+      ]) {
+        assert.deepEqual(pathIntersections(curve, line, 1e-10), [p(0, 0)]);
+        assert.equal(pathsCollide([line], [curve], 0, 1e-10), true);
+        assert.deepEqual(
+          pathIntersections(curve, open(p(-y, x), p(-2 * y, 2 * x)), 1e-10),
+          [],
+        );
+      }
     }
   }
 });

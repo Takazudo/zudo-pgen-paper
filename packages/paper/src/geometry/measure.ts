@@ -1,6 +1,7 @@
 import { PaperError } from "../errors.js";
 import type { Point } from "../types.js";
 import {
+  add,
   distance,
   finite,
   invalid,
@@ -12,7 +13,15 @@ import {
   type Contour,
   type Vector,
 } from "./core.js";
-import { cubicAt, segments, split, type Cubic } from "./curves.js";
+import {
+  bisect,
+  cubicAt,
+  cubicValue,
+  isLine,
+  segments,
+  split,
+  type Cubic,
+} from "./curves.js";
 
 export interface PathSample {
   readonly point: Point;
@@ -52,10 +61,6 @@ export function closest(a: Point, b: Point, q: Point): Point {
 const maxSplits = 65536;
 const maxDepth = 24;
 export const defaultTolerance = 0.01;
-
-function isLine([a, b, c, d]: Cubic): boolean {
-  return a.x === b.x && a.y === b.y && c.x === d.x && c.y === d.y;
-}
 
 function* pieces(path: Contour, tolerance: number): Generator<Cubic> {
   if (finite(tolerance) <= 0) invalid("Expected positive tolerance");
@@ -127,30 +132,44 @@ function direction([a, b, c, d]: Cubic, t: number): Vector {
 // The table estimates arc length using adaptive chords. The fraction along
 // a chord generally differs from the Bézier parameter, even on a flat curve.
 // Invert the projection before evaluating both the point and its derivative.
-function sampleEdge(curve: Cubic, fraction: number): PathSample {
-  const [a, , , d] = curve;
+function sampleEdge(curve: Cubic, offset: number, length: number): PathSample {
+  const [a, b, c, d] = curve;
+  const reverse = offset > length / 2;
+  const start = reverse ? d : a;
+  const target = reverse ? length - offset : offset;
+  const unit = normalize(subtract(d, a));
   if (isLine(curve)) {
-    const tangent = normalize(subtract(d, a));
     return {
-      point: mixPoint(a, d, fraction),
-      tangent,
-      normal: normal(tangent),
+      point: add(start, unit, reverse ? -target : target),
+      tangent: unit,
+      normal: normal(unit),
     };
   }
-  let t = fraction;
-  if (fraction > 0 && fraction < 1) {
-    let lo = 0,
-      hi = 1;
-    for (let i = 0; i < 54; i++) {
-      t = (lo + hi) / 2;
-      const u = projection(a, d, cubicAt(curve, t));
-      if (u === fraction || t === lo || t === hi) break;
-      if (u < fraction) lo = t;
-      else hi = t;
-    }
-  }
-  const tangent = direction(curve, t);
-  return { point: cubicAt(curve, t), tangent, normal: normal(tangent) };
+
+  // Solve in drawing units relative to the nearer endpoint. Only add the
+  // absolute origin once, after interpolation, so small displacements are
+  // not rounded away repeatedly under large translations.
+  const directed: Cubic = reverse ? [d, c, b, a] : curve;
+  const local: Cubic = [
+    point(0, 0),
+    subtract(directed[1], start),
+    subtract(directed[2], start),
+    subtract(directed[3], start),
+  ];
+  const project = (delta: Vector) => {
+    const dot = finite(delta.x * unit.x + delta.y * unit.y);
+    return reverse ? -dot : dot;
+  };
+  const u = project(local[1]),
+    v = project(local[2]);
+  const t = bisect(0, 1, (t) => cubicValue(0, u, v, length, t) - target);
+  const forward = direction(directed, t);
+  const tangent = reverse ? point(-forward.x, -forward.y) : forward;
+  return {
+    point: add(start, cubicAt(local, t)),
+    tangent,
+    normal: normal(tangent),
+  };
 }
 
 /** Cache the length table for repeated binary searches over one contour. */
@@ -188,9 +207,9 @@ export function measurePath(
         else hi = mid;
       }
       const edge = edges[lo]!;
-      const fraction =
-        s === length ? 1 : Math.min(1, (s - edge.start) / edge.length);
-      return sampleEdge(edge.curve, fraction);
+      const offsetOnEdge =
+        s === length ? edge.length : Math.min(edge.length, s - edge.start);
+      return sampleEdge(edge.curve, offsetOnEdge, edge.length);
     },
     nearest(query) {
       let best: NearestPoint = {
