@@ -27,11 +27,16 @@ export async function draw(
   input: GuestInput,
 ): Promise<GuestResponse> {
   if (false) {
-    // TypeScript accepts async callbacks for a void return type.
+    // A void callback type permits both promises and promise-like objects.
     const rejected: Draw<GuestInput> = async () => {
       throw new Error("Unexpected async draw");
     };
+    const wrapped: Draw<GuestInput> = (): PromiseLike<void> => {
+      const p = Promise.reject<void>(new Error("Wrapped rejection"));
+      return { then: p.then.bind(p) };
+    };
     runTrusted(rejected, input, createBuilder);
+    runTrusted(wrapped, input, createBuilder);
 
     // @ts-expect-error Guest source cannot select the trusted entry point.
     runTrusted("function draw() {}", input, createBuilder);

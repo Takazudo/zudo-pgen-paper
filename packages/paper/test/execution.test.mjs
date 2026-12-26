@@ -151,7 +151,7 @@ test("trusted functions have separate ceilings and documents stay inert", () => 
   );
 });
 
-test("rejecting async draws fail synchronously without an unhandled rejection", () => {
+test("trusted draws returning promises or thenables fail without unhandled rejections", () => {
   const child = spawnSync(
     process.execPath,
     ["--unhandled-rejections=strict", "--input-type=module"],
@@ -166,6 +166,17 @@ test("rejecting async draws fail synchronously without an unhandled rejection", 
         for (const draw of [
           async () => { throw Error("immediate"); },
           async () => { await Promise.resolve(); throw Error("deferred"); },
+          () => {
+            const p = Promise.reject(Error("wrapped"));
+            return { then: p.then.bind(p) };
+          },
+          () => {
+            const p = Promise.reject(Error("shadowed catch"));
+            p.catch = () => { throw Error("unexpected call"); };
+            return p;
+          },
+          () => ({ get then() { throw Error("throwing getter"); } }),
+          () => ({ then() { throw Error("throwing then"); } }),
         ]) {
           assert.throws(
             () => paper.runTrusted(draw, input, builder),

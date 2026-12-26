@@ -24,9 +24,9 @@ export function runTrusted<Input extends DrawingInput>(
   const builder = createBuilder(input, TRUSTED_LIMITS);
   const result: unknown = draw(builder.api, input);
   if (result !== undefined) {
-    // An async callback can satisfy Draw's void return type. Observe its
-    // rejection before reporting the synchronous contract violation.
-    if (result instanceof Promise) void result.catch(() => {});
+    // Draw's void type also accepts thenables. Assimilate the result into
+    // a fresh promise so we never call a callback-supplied catch method.
+    void new Promise<unknown>((resolve) => resolve(result)).catch(() => {});
     throw new PaperError(
       "EXECUTION_FAILED",
       "Expected a synchronous draw function returning void",
