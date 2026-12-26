@@ -62,15 +62,13 @@ test("rejects incompatible envelopes and returns portable failures", () => {
     null,
     false,
     [],
+    {},
+    { commands: [] },
     { version: 1 },
     { version: 1, commands: {} },
   ]) {
     rejects(() => parseDrawing(value), "INVALID_INPUT");
   }
-  rejects(
-    () => parseDrawing({ version: 2, commands: [] }),
-    "UNSUPPORTED_VERSION",
-  );
   assert.deepEqual(
     JSON.parse(JSON.stringify(new PaperError("TIMEOUT", "Deadline"))),
     {
@@ -78,6 +76,31 @@ test("rejects incompatible envelopes and returns portable failures", () => {
       message: "Deadline",
     },
   );
+});
+
+test("distinguishes malformed version fields from unsupported versions", () => {
+  for (const version of [
+    null,
+    undefined,
+    true,
+    "1",
+    [],
+    {},
+    0,
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    rejects(() => parseDrawing({ version, commands: [] }), "INVALID_INPUT");
+  }
+  for (const version of [2, Number.MAX_SAFE_INTEGER]) {
+    rejects(
+      () => parseDrawing({ version, commands: [] }),
+      "UNSUPPORTED_VERSION",
+    );
+  }
 });
 
 test("rejects invalid commands, invisible marks, sparse arrays and nonfinite data", () => {

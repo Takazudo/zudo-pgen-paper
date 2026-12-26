@@ -84,7 +84,18 @@ export function parseDrawing(value: unknown, limits?: DrawingLimits): Drawing {
     throw new PaperError("INVALID_INPUT", "Expected a drawing object");
   }
   const data = value as Record<string, unknown>;
-  if (data.version !== DRAWING_VERSION) {
+  const version = data.version;
+  if (
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version <= 0
+  ) {
+    throw new PaperError(
+      "INVALID_INPUT",
+      "Expected a positive integer drawing version",
+    );
+  }
+  if (version !== DRAWING_VERSION) {
     throw new PaperError("UNSUPPORTED_VERSION", "Expected drawing version 1");
   }
   const list: unknown = data.commands;
