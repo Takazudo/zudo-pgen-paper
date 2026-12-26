@@ -1,0 +1,121 @@
+---
+title: "Script Execution and Safety"
+description: "Separate external text from trusted code."
+sidebar_position: 9
+---
+
+Keep pasted or imported source inert until the user explicitly chooses Run. Only pass reviewed host functions to runTrusted. Use the isolated runner for external source. Never run code from a drawing.
+
+## Bundle the worker
+
+Install both optional peers in the application bundling the worker. Preserve the QuickJS and quickjs-emscripten MIT notices. Bundle the following file separately as a browser module named paper-worker.js, next to the bundled host module.
+
+```sh
+npm install --save-exact quickjs-emscripten-core@0.32.0 @jitl/quickjs-singlefile-browser-release-sync@0.32.0
+```
+
+```ts
+// paper-worker.ts
+import { startGuestWorker } from "@takazudo/zudo-pgen-paper/worker";
+
+await startGuestWorker(self);
+```
+
+## Cancel and recover
+
+This browser test uses fixed source. A runner accepts one active request. The host assigns unique IDs and controls the worker URL, input and limits. Cancel by ID and ignore replies that no longer match the current selection. Each run creates a fresh worker. Compare the final result with an audited function using the same input.
+
+```ts
+// browser
+import {
+  createGuestRunner,
+  createDrawingBuilder,
+  runTrusted,
+  GUEST_LIMITS,
+  type GuestInput,
+  type ExecutionLimits,
+} from "@takazudo/zudo-pgen-paper";
+const input: GuestInput = {
+  width: 64,
+  height: 32,
+  seed: 31,
+  palette: ["#143452", "#ffbc48"],
+};
+const source = "function draw(p,g){p.line({x:0,y:8},{x:g.width,y:8})}";
+const runner = createGuestRunner(
+  createDrawingBuilder,
+  () =>
+    new Worker(new URL("./paper-worker.js", import.meta.url), {
+      type: "module",
+    }),
+);
+function request(
+  id: string,
+  limits: Partial<ExecutionLimits> = {},
+  text = source,
+) {
+  return runner.run({
+    id,
+    input,
+    source: text,
+    limits: { ...GUEST_LIMITS, ...limits },
+  });
+}
+const pending = request("old");
+runner.cancel("old");
+const fresh = request("current");
+const old = await pending;
+if (old.ok || old.error.code !== "CANCELLED") throw Error("Cancellation");
+const current = await fresh;
+if (current.id !== "current" || !current.ok)
+  throw Error("Stale or failed request");
+
+const budgets: Partial<ExecutionLimits>[] = [
+  { maxSourceBytes: 8 },
+  { maxInputBytes: 8 },
+  { maxOutputBytes: 8 },
+  { maxCommands: 0 },
+  { maxVertices: 1 },
+];
+for (const [i, limit] of budgets.entries()) {
+  const result = await request("limit-" + i, limit);
+  if (result.ok || result.error.code !== "LIMIT_EXCEEDED")
+    throw Error("Budget " + i);
+}
+const memory = await request(
+  "heap",
+  { maxMemoryBytes: 1048576 },
+  "function draw(){new Uint8Array(17000000)}",
+);
+if (memory.ok || memory.error.code !== "EXECUTION_FAILED") throw Error("Heap");
+const timeout = await request(
+  "deadline",
+  { timeoutMs: 10 },
+  "function draw(){while(true){}}",
+);
+if (timeout.ok || timeout.error.code !== "TIMEOUT") throw Error("Deadline");
+const recovered = await request("recovered");
+const expected = runTrusted(
+  (p, g) => {
+    p.line({ x: 0, y: 8 }, { x: g.width, y: 8 });
+  },
+  input,
+  createDrawingBuilder,
+);
+if (
+  !recovered.ok ||
+  JSON.stringify(recovered.drawing) !== JSON.stringify(expected)
+)
+  throw Error("Recovery");
+```
+
+## Host limits
+
+- Bound file bytes before decoding. Supply plain JSON with positive width and height up to 6,000, an unsigned 32-bit seed and 2–8 colors. Optional fields are box, points (2–4,000), closed, targets (1–24 boxes) and count (1–192). Only send explicitly selected geometry.
+- GUEST_LIMITS caps UTF-8 source at 12,000 bytes, copied input at 131,072 and each of the operation list and reconstructed drawing at 300,000. The host may tighten these limits.
+- QuickJS has 6 MiB of heap, 256 KiB of stack and 80 ms for parsing and execution. Startup and response watchdogs are 5,500 and 950 ms. VM limits exclude browser and host costs.
+- Allow up to 1,024 operations, 32 saved states, 192 commands and 4,000 aggregate path anchors. Balance save and restore. A synchronous draw function must return undefined.
+
+These ceilings do not guarantee completion. A 4,000-anchor trial timed out once in ten runs. At 4,001, rejection or timeout can arrive first. A deadline can also preempt validation on smaller inputs. Keep the previous drawing on any failure. Show localized messages by code as plain text.
+
+Only QuickJS evaluates the guest. The VM has no host callbacks, module loader, DOM, storage or network. The worker itself remains trusted. Serve a fixed bundle with a restrictive worker response policy. See the [execution guide](https://github.com/Takazudo/zudo-pgen-paper/blob/main/EXECUTION.md) for deployment boundaries.

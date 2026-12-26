@@ -1,0 +1,37 @@
+---
+title: "Drawing Commands"
+description: "Control stacking, fills and strokes."
+sidebar_position: 6
+---
+
+Commands paint from back to front. Each mark carries its own paint. Use fill set to null for an outline, or stroke set to zero with a fill for a solid silhouette. Keep ink even at zero width. A group is a sequence of commands from one operation.
+
+## Scope a style
+
+The group moves a circle and sets its paint without changing the next line. Each callback must finish synchronously and return undefined. Use the supplied group API only inside its callback.
+
+```ts
+import { buildDrawing, translate } from "@takazudo/zudo-pgen-paper";
+const drawing = buildDrawing(
+  (p) => {
+    p.group((q) => {
+      q.transform(translate(8, 0));
+      q.style({ fill: q.palette[1], stroke: 0 });
+      q.circle({ x: 10, y: 10 }, 5);
+    });
+    p.line({ x: 0, y: 10 }, { x: 32, y: 10 });
+  },
+  { width: 32, height: 20, seed: 3, palette: ["#143452", "#ffbc48"] },
+);
+const [disc, line] = drawing.commands;
+if (
+  disc?.type !== "ellipse" ||
+  disc.box.x !== 13 ||
+  disc.fill !== "#ffbc48" ||
+  line?.type !== "path" ||
+  line.fill !== null ||
+  line.stroke !== 5 ||
+  line.points[0]?.x !== 0
+)
+  throw Error("Group state");
+```

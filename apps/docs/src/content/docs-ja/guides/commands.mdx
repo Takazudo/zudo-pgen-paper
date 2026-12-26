@@ -1,0 +1,37 @@
+---
+title: "描画コマンド"
+description: "重なり順、塗り、線を指定します。"
+sidebar_position: 6
+---
+
+コマンドは奥から手前の順です。各図形に配色を指定します。輪郭だけなら fill は null、塗りだけなら色を指定して stroke は 0 にします。線幅が 0 でも ink は必要です。グループは一度の操作で生成したコマンド列として扱います。
+
+## スタイルの適用範囲
+
+グループ内で円を移動し、配色を変更します。続く線には影響しません。コールバックは同期的に処理を終え、戻り値は undefined にします。グループ用 API はコールバック内だけで使います。
+
+```ts
+import { buildDrawing, translate } from "@takazudo/zudo-pgen-paper";
+const drawing = buildDrawing(
+  (p) => {
+    p.group((q) => {
+      q.transform(translate(8, 0));
+      q.style({ fill: q.palette[1], stroke: 0 });
+      q.circle({ x: 10, y: 10 }, 5);
+    });
+    p.line({ x: 0, y: 10 }, { x: 32, y: 10 });
+  },
+  { width: 32, height: 20, seed: 3, palette: ["#143452", "#ffbc48"] },
+);
+const [disc, line] = drawing.commands;
+if (
+  disc?.type !== "ellipse" ||
+  disc.box.x !== 13 ||
+  disc.fill !== "#ffbc48" ||
+  line?.type !== "path" ||
+  line.fill !== null ||
+  line.stroke !== 5 ||
+  line.points[0]?.x !== 0
+)
+  throw Error("Group state");
+```

@@ -1,0 +1,39 @@
+---
+title: "座標系"
+description: "画面上の位置を描画単位に変換します。"
+sidebar_position: 1
+---
+
+左上が (0, 0) です。右へ進むと x が、下へ進むと y が増えます。角度は時計回りを正とするラジアンです。負数や小数も使えます。拡大と移動はアプリで扱います。倍率が 2 なら、表示位置のずれを引いてから 2 で割ります。
+
+```ts
+import type { Point } from "@takazudo/zudo-pgen-paper";
+
+const local = (screen: Point): Point => ({
+  x: (screen.x - 10) / 2,
+  y: (screen.y - 20) / 2,
+});
+const p = local({ x: 19, y: 16 });
+if (p.x !== 4.5 || p.y !== -2) throw Error("Unexpected position");
+```
+
+## 変換の順序
+
+multiply は右側の行列を先に適用します。ローカル座標を拡大してから移動します。逆変換で元の位置に戻せます。
+
+```ts
+import {
+  point,
+  scale,
+  translate,
+  multiply,
+  localToCanvas,
+  canvasToLocal,
+} from "@takazudo/zudo-pgen-paper";
+
+const matrix = multiply(translate(10, 20), scale(2));
+const screen = localToCanvas(point(4.5, -2), matrix);
+const local = canvasToLocal(screen, matrix);
+if (screen.x !== 19 || screen.y !== 16 || local.x !== 4.5 || local.y !== -2)
+  throw Error("Transform order");
+```

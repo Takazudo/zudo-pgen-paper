@@ -1,0 +1,40 @@
+---
+title: "ベジェ曲線"
+description: "相対ハンドルで線分を曲げます。"
+sidebar_position: 3
+---
+
+始点に出る側のベクトルを、終点に入る側のベクトルを加えます。制御点は (0, 0) と (40, 0) です。両方の y 成分が負なので上に膨らみます。省略した成分は 0 です。閉じる区間には末尾の出力と先頭の入力を使います。
+
+![各アンカーから上に 30 単位伸びるハンドル](/arch.svg)
+
+```ts
+import { createDrawing } from "@takazudo/zudo-pgen-paper";
+
+const arch = createDrawing([
+  {
+    type: "path",
+    closed: false,
+    points: [
+      { x: 0, y: 30, outDy: -30 },
+      { x: 40, y: 30, inDy: -30 },
+    ],
+    ink: "#143452",
+    stroke: 3,
+    fill: null,
+  },
+]);
+if (arch.commands[0]?.type !== "path") throw Error("Missing path");
+```
+
+## 曲線上の点を求める
+
+相対ハンドルを絶対座標の制御点に変換します。パラメーター t の割合と弧長の割合は異なることがあります。
+
+```ts
+import { cubicAt, cubicControls } from "@takazudo/zudo-pgen-paper";
+const a = { x: 0, y: 30, outDy: -30 },
+  b = { x: 40, y: 30, inDy: -30 };
+const top = cubicAt([a, ...cubicControls(a, b), b], 0.5);
+if (top.x !== 20 || top.y !== 7.5) throw Error("Arch");
+```

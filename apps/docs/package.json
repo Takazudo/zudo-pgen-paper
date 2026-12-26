@@ -7,11 +7,20 @@
     "dev": "zfb dev --host 127.0.0.1",
     "preview": "zfb preview",
     "predev": "node ../prepare.mjs",
-    "prebuild": "node ../prepare.mjs"
+    "prebuild": "node ../prepare.mjs && npm run test:examples",
+    "test:examples": "node scripts/examples.mjs",
+    "postbuild": "node scripts/check-search.mjs"
   },
   "dependencies": {
     "@takazudo/zfb": "10.2.0",
+    "@takazudo/zfb-md-wasm": "10.2.0",
     "@takazudo/zfb-runtime": "10.2.0",
-    "@takazudo/zudo-pgen-paper": "0.1.0"
+    "@takazudo/zudo-doc": "19.3.1",
+    "@takazudo/zudo-pgen-paper": "0.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1"
   }
 }
