@@ -11,7 +11,14 @@ import {
   checkDraft,
   currentMain,
 } from "./github.mjs";
-import { checkDispatch, peerStep, witness, guard } from "./guards.mjs";
+import {
+  checkDispatch,
+  peerStep,
+  preflight,
+  synchronize,
+  witness,
+  guard,
+} from "./guards.mjs";
 import { repository } from "./package.mjs";
 
 const c = {
@@ -35,6 +42,7 @@ const jobs = () => ({
         : {
             name: "Verify live draft",
             status: "completed",
+            started_at: new Date(at - 1000).toISOString(),
             completed_at: new Date(at).toISOString(),
             conclusion: "success",
           },
@@ -75,7 +83,7 @@ function fixture() {
       );
     if (path.startsWith("releases?")) {
       const offset = 100 * (Number(path.split("page=").at(-1)) - 1);
-      return state.releases.slice(offset, offset + 100);
+      return structuredClone(state.releases.slice(offset, offset + 100));
     }
     if (path === "releases")
       return state.releases.push({
@@ -84,7 +92,12 @@ function fixture() {
         prerelease: false,
         html_url: "mock",
       });
-    if (path === "releases/1") return Object.assign(state.releases[0], data);
+    if (path === "releases/1") {
+      const release = state.releases.find((r) => r.id === 1);
+      assert.ok(release, "Release 404");
+      if (method === "PATCH") Object.assign(release, data);
+      return structuredClone(release);
+    }
     assert.fail(path);
   };
   return state;
@@ -128,14 +141,10 @@ test("lost response, deletion, recreation and mutable notes cannot replay an upl
   }
   f.releases = [old];
   await assert.rejects(checkDraft(c, { ...claim, run: "99" }, f.request));
+  await preflight(c, claim, async () => "absent", f.request);
+  await synchronize(claim, f.request);
   await witness(c, claim, f.request);
-  await guard(
-    c,
-    claim,
-    async () => "absent",
-    f.request,
-    () => at,
-  );
+  await guard(claim, f.request, () => at);
   await finalize(c, claim, f.request);
   await finalize(c, claim, f.request);
   assert.equal(f.writes.length, 6);
@@ -146,34 +155,13 @@ test("lost response, deletion, recreation and mutable notes cannot replay an upl
 
 test("OIDC runner rejects absent, stale, failed, duplicate and wrong-attempt witnesses", async () => {
   const f = fixture();
-  const upload = () =>
-    guard(
-      c,
-      claim,
-      async () => "absent",
-      f.request,
-      () => at,
-    );
+  const upload = () => guard(claim, f.request, () => at);
   await draft(c, f.request);
-  await assert.rejects(upload());
+  await assert.rejects(preflight(c, claim, async () => "absent", f.request));
   await reserve(c, claim, f.request);
+  await assert.rejects(preflight(c, claim, async () => "present", f.request));
   await assert.rejects(
-    guard(
-      c,
-      claim,
-      async () => "present",
-      f.request,
-      () => at,
-    ),
-  );
-  await assert.rejects(
-    guard(
-      c,
-      claim,
-      async () => "absent",
-      f.request,
-      () => at + 31000,
-    ),
+    guard(claim, f.request, () => at + 29999),
     /stale/,
   );
   for (const patch of [
@@ -212,14 +200,7 @@ test("main moving after approval blocks all remaining writes", async () => {
     const actions = {
       draft: () => draft(c, f.request),
       reserve: () => reserve(c, claim, f.request),
-      guard: () =>
-        guard(
-          c,
-          claim,
-          async () => "absent",
-          f.request,
-          () => at,
-        ),
+      guard: () => witness(c, claim, f.request),
       finalize: () => finalize(c, claim, f.request),
     };
     const count = f.writes.length;
@@ -267,8 +248,150 @@ test("release and Worker dispatches reject reruns and withdrawal cannot reach a 
       const publish = source.split("\n  publish:")[1].split("\n  audit:")[0];
       assert.match(publish, /if: inputs.stage == 'publish'/);
       assert.doesNotMatch(publish, /contents: write/);
+      assert.match(
+        publish,
+        /release\.mjs preflight[^\n]+\n + - name: Await draft witness/,
+      );
+      assert.match(
+        publish,
+        /release\.mjs guard[^\n]+\n +unset GH_TOKEN\n +cd "\$RUNNER_TEMP\/upload"\n +exec npm publish/,
+      );
       assert.match(source, /finalize:\n\s+needs: audit/);
       assert.match(source, /needs.audit.result == 'success'/);
     }
   }
+});
+
+test("the final direct read catches a draft removed or changed after the last list response", async () => {
+  for (const mutation of ["delete", "edit", "replace", "publish", "retag"]) {
+    const f = fixture();
+    await draft(c, f.request);
+    await reserve(c, claim, f.request);
+    let reads = 0;
+    const get = async (path) => {
+      if (path === "releases/1") {
+        reads++;
+        const current = f.releases[0];
+        if (mutation === "delete") f.releases = [];
+        if (mutation === "edit") current.body += "changed";
+        if (mutation === "replace") current.id++;
+        if (mutation === "publish") current.draft = false;
+        if (mutation === "retag") current.tag_name = "v0.2.0";
+      }
+      return f.request(path);
+    };
+    await assert.rejects(
+      witness(c, claim, get),
+      /Release 404|changed during pagination/,
+    );
+    assert.equal(reads, 1);
+  }
+});
+
+test("a duplicate inserted on an already scanned page blocks the witness", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  await reserve(c, claim, f.request);
+  f.releases.push(
+    ...Array.from({ length: 100 }, (_, i) => ({
+      id: i + 2,
+      tag_name: "other",
+    })),
+  );
+  let pages = 0;
+  const get = async (path) => {
+    const result = await f.request(path);
+    if (path.startsWith("releases?") && ++pages === 2)
+      f.releases.unshift({ ...f.releases[0], id: 999 });
+    return result;
+  };
+  await assert.rejects(witness(c, claim, get), /Multiple releases/);
+  assert.equal(pages, 3);
+});
+
+test("slow pagination consumes the validation budget even if completion is fresh", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  await reserve(c, claim, f.request);
+  f.releases.push(
+    ...Array.from({ length: 100 }, (_, i) => ({
+      id: i + 2,
+      tag_name: "other",
+    })),
+  );
+  let time = at;
+  const get = async (path) => {
+    if (path === "releases?per_page=100&page=2") time += 4500;
+    return f.request(path);
+  };
+  await assert.rejects(
+    witness(c, claim, get, () => time),
+    /timed out/,
+  );
+  const step = f.jobs.jobs[0].steps[0];
+  for (const [start, end] of [
+    [at - 9000, at],
+    [at - 4000, at - 3100],
+    [at, at + 1],
+    [at, at - 1],
+    [undefined, at],
+    [at, undefined],
+  ]) {
+    step.started_at = start && new Date(start).toISOString();
+    step.completed_at = end && new Date(end).toISOString();
+    await assert.rejects(
+      guard(claim, f.request, () => at),
+      /stale/,
+    );
+  }
+});
+
+test("a previous successful witness cannot permit a late upload after draft mutation", async () => {
+  for (const mutation of ["delete", "edit", "duplicate"]) {
+    const f = fixture();
+    await draft(c, f.request);
+    await reserve(c, claim, f.request);
+    await preflight(c, claim, async () => "absent", f.request);
+    await synchronize(claim, f.request);
+    await witness(c, claim, f.request);
+    if (mutation === "delete") f.releases = [];
+    if (mutation === "edit") f.releases[0].body += " edit";
+    if (mutation === "duplicate") f.releases.push({ ...f.releases[0], id: 2 });
+    await assert.rejects(
+      guard(claim, f.request, () => at + 29999),
+      /stale/,
+    );
+    await assert.rejects(witness(c, claim, f.request));
+  }
+});
+
+test("only the Actions receipt follows the witness's exact-ID read", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  await reserve(c, claim, f.request);
+  const events = [];
+  const get = (path) => {
+    events.push(path);
+    return f.request(path);
+  };
+  await preflight(
+    c,
+    claim,
+    async () => {
+      events.push("npm");
+      return "absent";
+    },
+    get,
+  );
+  await synchronize(claim, get);
+  await witness(c, claim, get);
+  await guard(claim, get, () => at);
+  assert.ok(
+    events.indexOf("npm") < events.indexOf("releases?per_page=100&page=1"),
+  );
+  assert.deepEqual(events.slice(-3), [
+    "branches/main",
+    "releases/1",
+    "actions/runs/42/attempts/1/jobs?per_page=100",
+  ]);
 });

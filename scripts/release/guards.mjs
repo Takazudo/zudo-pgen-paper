@@ -49,24 +49,39 @@ async function waitFor(claim, job, step, status, get) {
     const found = peerStep(claim, response, job, step);
     if (found?.status === status) return found;
     assert.notEqual(found?.status, "completed");
-    await delay(2000);
+    await delay(status === "completed" ? 500 : 2000);
   }
   throw Error("Peer confirmation timed out");
 }
 
-export async function witness(c, claim, get = api) {
-  await waitFor(claim, "publish", "Await draft witness", "in_progress", get);
+// Keep slow checks and initial synchronization outside the timed handoff.
+export async function preflight(c, claim, registryState, get = api) {
+  assert.deepEqual(await readReservation(c, get), claim);
+  assert.ok(await tagState(c, get));
+  assert.equal(await registryState(c), "absent");
   await currentMain(c.sha, get);
-  await checkDraft(c, claim, get);
 }
 
-export async function guard(
-  c,
-  claim,
-  registryState,
-  get = api,
-  now = Date.now,
-) {
+export async function synchronize(claim, get = api) {
+  await waitFor(claim, "publish", "Await draft witness", "in_progress", get);
+}
+
+const validationLimitMs = 8000;
+const handoffLimitMs = 3000;
+
+// A dedicated Actions step. Its started_at bounds ALL validation time,
+// including both scans and the final direct read of the reviewed ID.
+export async function witness(c, claim, get = api, now = Date.now) {
+  const start = now();
+  await checkDraft(c, claim, get);
+  const elapsed = now() - start;
+  assert.ok(
+    elapsed >= 0 && elapsed <= validationLimitMs,
+    "Draft validation timed out",
+  );
+}
+
+export async function guard(claim, get = api, now = Date.now) {
   const step = await waitFor(
     claim,
     "draft-witness",
@@ -75,10 +90,15 @@ export async function guard(
     get,
   );
   assert.equal(step.conclusion, "success");
-  assert.deepEqual(await readReservation(c, get), claim);
-  assert.ok(await tagState(c, get));
-  assert.equal(await registryState(c), "absent");
-  await currentMain(c.sha, get);
-  const age = now() - Date.parse(step.completed_at);
-  assert.ok(age >= 0 && age <= 30000, "Missing or stale draft witness");
+  const start = Date.parse(step.started_at);
+  const finish = Date.parse(step.completed_at);
+  const time = now();
+  assert.ok(
+    start <= finish &&
+      finish <= time &&
+      time - start <= validationLimitMs &&
+      time - finish <= handoffLimitMs,
+    "Missing or stale draft witness",
+  );
+  // No more I/O here. The caller immediately execs npm.
 }

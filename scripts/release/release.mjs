@@ -12,7 +12,13 @@ import {
   reserve,
   tagState,
 } from "./github.mjs";
-import { checkDispatch, guard, witness } from "./guards.mjs";
+import {
+  checkDispatch,
+  guard,
+  preflight,
+  synchronize,
+  witness,
+} from "./guards.mjs";
 import { audit, registryState, verify } from "./registry.mjs";
 
 const env = process.env;
@@ -60,7 +66,8 @@ async function run() {
     maintainer: env.PAPER_NPM_MAINTAINER,
   };
   assert.equal(c.version, env.RELEASE_VERSION);
-  c.claim = await readReservation(c);
+  if (["admit", "audit", "finalize"].includes(command))
+    c.claim = await readReservation(c);
   const expected = () =>
     reservation(c, env.RELEASE_ID, env.GITHUB_RUN_ID, env.GITHUB_RUN_ATTEMPT);
   switch (command) {
@@ -90,9 +97,13 @@ async function run() {
       assert.equal(stage, "publish");
       assert.equal(await registryState(c), "absent");
       return reserve(c, expected());
+    case "synchronize":
+      assert.equal(stage, "publish");
+      return synchronize(expected());
     case "witness":
       assert.equal(stage, "publish");
       return witness(c, expected());
+    case "preflight":
     case "guard":
       assert.ok(arg);
       assert.equal(stage, "publish");
@@ -100,7 +111,9 @@ async function run() {
       assert.ok(
         env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
       );
-      return guard(c, expected(), registryState);
+      if (command === "preflight")
+        return preflight(c, expected(), registryState);
+      return guard(expected());
     case "audit":
     case "finalize": {
       assert.ok(["publish", "verify", "recover"].includes(stage));

@@ -146,6 +146,10 @@ jobs:
         with:
           node-version: "26.15.0"
           package-manager-cache: false
+      - name: Wait for upload preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs synchronize
       - name: Verify live draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -173,15 +177,20 @@ jobs:
         with:
           name: admitted-paper
           path: ${{ runner.temp }}/upload
-      - name: Await draft witness
+      - name: Check archive, approved claim, registry and main
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test ! -s "$HOME/.npmrc"
+          node scripts/release/release.mjs preflight "$RUNNER_TEMP/upload/paper.tgz"
+      - name: Await draft witness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           node scripts/release/release.mjs guard "$RUNNER_TEMP/upload/paper.tgz"
           unset GH_TOKEN
           cd "$RUNNER_TEMP/upload"
-          npm publish ./paper.tgz --fetch-retries=0 --ignore-scripts --provenance --access public --tag latest --registry=https://registry.npmjs.org/
+          exec npm publish ./paper.tgz --fetch-retries=0 --ignore-scripts --provenance --access public --tag latest --registry=https://registry.npmjs.org/
 
   audit:
     needs: [admit, draft-witness, publish]

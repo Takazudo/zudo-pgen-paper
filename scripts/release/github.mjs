@@ -9,6 +9,7 @@ export async function api(path, method = "GET", data) {
       headers: {
         Authorization: "Bearer " + process.env.GH_TOKEN,
         Accept: "application/vnd.github+json",
+        "Cache-Control": "no-cache",
         "Content-Type": "application/json",
       },
       body: JSON.stringify(data),
@@ -126,14 +127,39 @@ export async function checkDraft(
   assert.ok(expected);
   assert.ok(await tagState(c, get));
   assert.deepEqual(await readReservation(c, get), expected);
-  const release = await findRelease(c, get);
-  assert.ok(release, "Missing release");
-  assert.equal(String(release.id), expected.releaseId);
-  assert.equal(
-    release.body.replaceAll("\r\n", "\n"),
-    claimedNotes(c, expected),
-  );
-  if (!allowPublished) assert.equal(release.draft, true);
+  const listed = await findRelease(c, get);
+  assert.ok(listed, "Missing release");
+  assert.equal(String(listed.id), expected.releaseId);
+  assert.equal(listed.body.replaceAll("\r\n", "\n"), claimedNotes(c, expected));
+  if (!allowPublished) assert.equal(listed.draft, true);
+
+  // Pagination is not a snapshot. A new duplicate can arrive on an earlier
+  // page. Rescan before the final direct read of the reviewed release ID.
+  if (!allowPublished) {
+    const repeated = await findRelease(c, get);
+    assert.equal(repeated?.id, listed.id, "Release changed during pagination");
+    assert.equal(repeated.body, listed.body);
+    assert.equal(repeated.updated_at, listed.updated_at);
+    assert.equal(repeated.draft, true);
+    await currentMain(c.sha, get);
+  }
+  const release = await get("releases/" + expected.releaseId);
+  for (const field of [
+    "id",
+    "tag_name",
+    "name",
+    "target_commitish",
+    "prerelease",
+    "draft",
+    "body",
+    "updated_at",
+  ]) {
+    assert.equal(
+      release[field],
+      listed[field],
+      "Release changed during pagination: " + field,
+    );
+  }
   return release;
 }
 
