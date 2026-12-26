@@ -29,6 +29,34 @@ const bridge = `function (draw, input) {
     if (!Number.isFinite(value)) throw new TypeError();
     return value || 0;
   }
+  function groupError(message) {
+    const error = new Error(message);
+    error.code = "EXECUTION_FAILED";
+    return error;
+  }
+  // Detached methods need a lifetime check at call time.
+  // Each nested group closes independently, before its result is checked.
+  function invokeGroup(callback) {
+    let active = true;
+    function check() {
+      if (!active) throw groupError("Drawing group has ended");
+    }
+    const scope = {
+      get palette() { check(); return palette; }
+    };
+    for (const key of Object.keys(api)) {
+      if (key === "palette") continue;
+      scope[key] = (...args) => {
+        check();
+        return api[key](...args);
+      };
+    }
+    try {
+      return callback(Object.freeze(scope));
+    } finally {
+      active = false;
+    }
+  }
   const api = Object.freeze({
     palette, mix,
     random() {
@@ -74,15 +102,17 @@ const bridge = `function (draw, input) {
     group(callback) {
       const parent = depth;
       const checkpoint = operations.length;
+      const savedSeed = seed;
       put("save");
       depth = 0;
       try {
-        const result = callback(api);
-        if (result && typeof result.then === "function") throw new TypeError();
+        if (invokeGroup(callback) !== undefined)
+          throw groupError("Expected a synchronous callback returning void");
         while (depth) api.restore();
         put("restore");
       } catch (error) {
         operations.length = checkpoint;
+        seed = savedSeed;
         throw error;
       } finally {
         depth = parent;

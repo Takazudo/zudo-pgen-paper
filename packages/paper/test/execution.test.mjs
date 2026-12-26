@@ -326,6 +326,131 @@ test("QuickJS gets only validated data and snapshots mutable commands", async ()
   assert.equal(curve.points[1].inDy, -3);
 });
 
+// Use the same local functions with the real trusted builder when available.
+// Only QuickJS parses the source passed to the worker.
+async function groupCommands(draw) {
+  const runner = createGuestRunner(
+    paper.createDrawingBuilder ?? recorder,
+    worker,
+  );
+  const g = { ...input, seed: 42 };
+  const out = await runner.run({ ...valid, input: g, source: draw.toString() });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  if (paper.createDrawingBuilder)
+    assert.deepEqual(
+      out.drawing,
+      runTrusted(draw, g, paper.createDrawingBuilder),
+    );
+  return out.drawing.commands;
+}
+
+test("QuickJS expires detached group methods on return", async () => {
+  const commands = await groupCommands(function draw(p, g) {
+    let f;
+    p.group((q) => {
+      f = q.ellipse;
+    });
+    try {
+      f(g.box);
+    } catch {}
+    p.rect(g.box);
+  });
+  assert.deepEqual(
+    commands.map((m) => m.type),
+    ["rect"],
+  );
+});
+
+test("QuickJS restores the random stream on group failure", async () => {
+  const [rect] = await groupCommands(function draw(p, g) {
+    try {
+      p.group((q) => {
+        q.random();
+        throw Error("cancel");
+      });
+    } catch {}
+    p.rect(g.box, { stroke: p.random() });
+  });
+  assert.equal(rect.stroke, 0.2523451747838408);
+});
+
+test("QuickJS nested groups expire independently and roll back only failed work", async () => {
+  const commands = await groupCommands(function draw(p, g) {
+    function expired(call) {
+      try {
+        call();
+      } catch (error) {
+        if (error.code === "EXECUTION_FAILED") return;
+        throw error;
+      }
+      throw Error("group still active");
+    }
+    let outer, inner, failed;
+    p.group((q) => {
+      outer = q;
+      q.group((r) => {
+        inner = r;
+        r.rect(g.box, { stroke: r.random() });
+      });
+      expired(inner.random);
+      try {
+        q.group((r) => {
+          failed = r;
+          r.save();
+          r.ellipse(g.box, { stroke: r.random() });
+          throw Error("cancel");
+        });
+      } catch {}
+      expired(failed.save);
+      q.ellipse(g.box, { stroke: q.random() });
+    });
+    for (const scope of [outer, inner, failed]) {
+      expired(() => scope.palette);
+      for (const key of Object.keys(scope))
+        if (key !== "palette") expired(scope[key]);
+    }
+    try {
+      p.group((q) => {
+        q.group((r) => {
+          r.rect(g.box, { stroke: r.random() });
+        });
+        throw Error("cancel outer");
+      });
+    } catch {}
+    p.rect(g.box, { stroke: p.random() });
+  });
+  assert.deepEqual(
+    commands.map((m) => [m.type, m.stroke]),
+    [
+      ["rect", 0.2523451747838408],
+      ["ellipse", 0.08812504541128874],
+      ["rect", 0.5772811982315034],
+    ],
+  );
+});
+
+test("QuickJS groups reject non-void callbacks and discard their work", async () => {
+  const commands = await groupCommands(function draw(p, g) {
+    for (const result of [1, null, Promise.resolve()]) {
+      try {
+        p.group((q) => {
+          q.ellipse(g.box, { stroke: q.random() });
+          return result;
+        });
+      } catch (error) {
+        if (error.code === "EXECUTION_FAILED") continue;
+        throw error;
+      }
+      throw Error("accepted a non-void callback");
+    }
+    p.rect(g.box, { stroke: p.random() });
+  });
+  assert.deepEqual(
+    commands.map((m) => [m.type, m.stroke]),
+    [["rect", 0.2523451747838408]],
+  );
+});
+
 test("QuickJS bounds execution and recovers after failure without partial results", async () => {
   const runner = createGuestRunner(
     paper.createDrawingBuilder ?? recorder,

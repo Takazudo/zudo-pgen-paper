@@ -79,7 +79,9 @@ function draw(p, g) {
 }
 ```
 
-The guest has `rect`, `ellipse`, `circle`, `line`, `path`, `polyline`, `bezier`, `palette`, `mix`, `color`, `random`, `style`, `group`, `save`, `restore` and `transform`. State operations require a builder with the matching capabilities. Use balanced save and restore calls. A group scopes its own stack. Colors are six-digit sRGB hex strings with a leading #.
+The guest has `rect`, `ellipse`, `circle`, `line`, `path`, `polyline`, `bezier`, `palette`, `mix`, `color`, `random`, `style`, `group`, `save`, `restore` and `transform`. State operations require a builder with the matching capabilities. Colors are six-digit sRGB hex strings with a leading #.
+
+Use balanced save and restore calls. Each group has its own stack. Its API expires when the callback returns or throws, even for detached methods. The callback must return `undefined` synchronously. On failure, the group discards its operations and restores the random stream to its entry state.
 
 Only supply plain, already decoded JSON input. Live proxies are outside this contract. The runner rebuilds positive width and height up to 6,000, an unsigned 32-bit integer seed and 2–8 palette colors. Supported optional fields are `box`, `points` (2–4,000 anchors), `closed` (boolean), `targets` (1–24 boxes) and `count` (integer 1–192). Other fields are omitted. Send only normalized geometry explicitly chosen by the host. Do not send layer records, credentials, pixels or background patterns.
 
