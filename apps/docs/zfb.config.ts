@@ -3,6 +3,7 @@ import { zudoDoc } from "@takazudo/zudo-doc/config";
 
 export default defineConfig(
   zudoDoc({
+    chromeBindingsModule: "./src/chrome-bindings.tsx",
     siteName: "zudo-pgen-paper",
     siteDescription:
       "Create portable vector drawings in JavaScript and TypeScript.",
@@ -49,12 +50,14 @@ export default defineConfig(
     llmsTxt: true,
     translations: {
       en: {
+        "nav.playground": "Playground",
         "nav.start": "Getting Started",
         "nav.guides": "Guides",
         "nav.reference": "Reference",
         "nav.changes": "Changelog",
       },
       ja: {
+        "nav.playground": "試し描き",
         "nav.start": "はじめに",
         "nav.guides": "ガイド",
         "nav.reference": "リファレンス",
@@ -62,6 +65,12 @@ export default defineConfig(
       },
     },
     headerNav: [
+      {
+        label: "Playground",
+        labelKey: "nav.playground",
+        path: "/docs/playground",
+        categoryMatch: "playground",
+      },
       {
         label: "Getting Started",
         labelKey: "nav.start",
