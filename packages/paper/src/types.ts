@@ -86,7 +86,8 @@ export interface DrawingApi {
     to: Point,
     options?: Partial<Style>,
   ): void;
-  /** Scope style and transform, keeping the emitted commands in paint order. */
+  /** Scope style and transform in paint order. The supplied API methods expire
+   * when the synchronous callback returns or throws. */
   group(callback: (api: DrawingApi) => void): void;
   style(options: Partial<Style>): void;
   save(): void;

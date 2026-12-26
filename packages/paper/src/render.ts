@@ -50,6 +50,21 @@ export interface CanvasContext extends PathSink {
   stroke(): void;
 }
 
+// SVG paints round and square caps even on a stationary path. Match Canvas
+// while retaining the original command for serialization and layer editing.
+function stationary(mark: DrawingCommand): boolean {
+  if (mark.type !== "path") return false;
+  const { points, closed } = mark;
+  const first = points[0]!;
+  return points.every(
+    (p, i) =>
+      p.x === first.x &&
+      p.y === first.y &&
+      ((!closed && i === 0) || (!p.inDx && !p.inDy)) &&
+      ((!closed && i === points.length - 1) || (!p.outDx && !p.outDy)),
+  );
+}
+
 function trace(sink: PathSink, { points, closed }: PathCommand) {
   const first = points[0]!;
   sink.moveTo(first.x, first.y);
@@ -93,6 +108,7 @@ export function renderCanvas(context: CanvasContext, drawing: Drawing): void {
     context.miterLimit = 4;
     for (const mark of commands) {
       context.beginPath();
+      if (stationary(mark)) continue;
       if (mark.type === "path") trace(context, mark);
       else {
         const g = geometry(mark);
@@ -179,6 +195,7 @@ export function toSvg(drawing: Drawing, options: SvgOptions): string {
   ];
   if (title !== undefined) parts.push(`<title>${xml(title)}</title>`);
   for (const mark of checkedCommands(drawing)) {
+    if (stationary(mark)) continue;
     const { fill, ink, stroke, lineJoin, lineCap, opacity } = paintStyle(mark);
     const paint = `fill="${fill ?? "none"}" fill-opacity="${opacity}" stroke="${stroke > 0 ? ink : "none"}" stroke-opacity="${opacity}"`;
     const line = `stroke-width="${stroke}" stroke-linejoin="${lineJoin}" stroke-linecap="${lineCap}" stroke-miterlimit="4"`;

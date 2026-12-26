@@ -10,7 +10,7 @@ import {
   transformVector,
   type Matrix,
 } from "./geometry.js";
-import { createPaperRandom } from "./random.js";
+import { createPaperRandom, createRandom } from "./random.js";
 import type {
   Box,
   Color,
@@ -159,13 +159,67 @@ function point(p: Point): Point {
 
 function synchronous(result: unknown) {
   if (result === undefined) return;
-  // Observe native promises and structural thenables on a fresh promise. This
-  // also catches a throwing then getter without using a caller's catch method.
-  void new Promise<unknown>((resolve) => resolve(result)).catch(() => {});
+  const ignore = () => {};
+  try {
+    // Observe the original native rejection even if the promise shadows then
+    // or catch. The intrinsic also accepts promises from other realms.
+    void Promise.prototype.then.call(result, ignore, ignore);
+  } catch {
+    // A structural thenable lacks the native promise slots. Assimilation
+    // observes its rejection and catches throwing then methods and getters.
+    void new Promise<unknown>((resolve) => resolve(result)).catch(ignore);
+  }
   throw new PaperError(
     "EXECUTION_FAILED",
     "Expected a synchronous callback returning void",
   );
+}
+
+/** The callback can retain a method separately from its receiver. Guard each
+ * method and close the scope before examining even a synchronous then getter. */
+function invokeGroup(
+  api: DrawingApi,
+  callback: (scope: DrawingApi) => void,
+): unknown {
+  let active = true;
+  function assertActive() {
+    if (!active)
+      throw new PaperError("EXECUTION_FAILED", "Drawing group has ended");
+  }
+  function guard<Args extends unknown[], Result>(
+    method: (...args: Args) => Result,
+  ) {
+    return (...args: Args) => {
+      assertActive();
+      return method(...args);
+    };
+  }
+  const scoped: DrawingApi = {
+    get palette() {
+      assertActive();
+      return api.palette;
+    },
+    mix: guard(api.mix),
+    color: guard(api.color),
+    random: guard(api.random),
+    rect: guard(api.rect),
+    ellipse: guard(api.ellipse),
+    circle: guard(api.circle),
+    line: guard(api.line),
+    polyline: guard(api.polyline),
+    path: guard(api.path),
+    bezier: guard(api.bezier),
+    style: guard(api.style),
+    transform: guard(api.transform),
+    save: guard(api.save),
+    restore: guard(api.restore),
+    group: guard(api.group),
+  };
+  try {
+    return callback(Object.freeze(scoped));
+  } finally {
+    active = false;
+  }
 }
 
 function checkInput(input: DrawingInput) {
@@ -195,7 +249,9 @@ export function createDrawingBuilder(
   createDrawing([], limits);
   const budget = limits && { ...limits };
   const palette = Object.freeze([...input.palette] as const);
-  const random = createPaperRandom(input.seed);
+  const initialSeed = input.seed;
+  let nextRandom = createPaperRandom(initialSeed);
+  let randomWord: number | undefined;
   const commands: DrawingCommand[] = [];
   let vertices = 0;
   let state: State = {
@@ -243,7 +299,13 @@ export function createDrawingBuilder(
   const api: DrawingApi = {
     palette,
     mix,
-    random,
+    random() {
+      const sample = nextRandom();
+      // The stream returns its current uint32 word divided by 2^32. Keep a
+      // constant-size checkpoint even for groups with many random draws.
+      randomWord = sample * 2 ** 32;
+      return sample;
+    },
     color: (t) => paletteColor(palette, t),
     rect(box, options) {
       const radius = options?.radius === undefined ? 0 : options.radius;
@@ -334,13 +396,27 @@ export function createDrawingBuilder(
       state = saved;
     },
     group(callback) {
-      const outer = { stack, state, count: commands.length, vertices };
+      const outer = {
+        stack,
+        state,
+        count: commands.length,
+        vertices,
+        randomWord,
+      };
       stack = [];
       try {
-        synchronous(callback(api));
+        synchronous(invokeGroup(api, callback));
       } catch (error) {
         commands.length = outer.count;
         vertices = outer.vertices;
+        if (randomWord !== outer.randomWord) {
+          randomWord = outer.randomWord;
+          // Only the original Paper seed treats zero as a request for 31.
+          nextRandom =
+            randomWord === undefined
+              ? createPaperRandom(initialSeed)
+              : createRandom(randomWord);
+        }
         throw error;
       } finally {
         stack = outer.stack;

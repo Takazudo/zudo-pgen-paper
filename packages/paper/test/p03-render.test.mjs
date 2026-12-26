@@ -131,6 +131,60 @@ test("Canvas and SVG agree on radii, controls, closure, style and paint order", 
   assert.match(svg, /<path d="M0 0 L1 2 L2 1" fill="#abcdef"/);
 });
 
+test("stationary paths paint no caps and retain their serialized anchors", () => {
+  const a = { x: 90, y: 90 };
+  const marks = buildDrawing((p) => {
+    p.line(a, a);
+    for (const lineCap of ["round", "square", "butt"])
+      p.line(a, a, { stroke: 20, lineCap });
+    p.polyline([a, a, a], { closed: true });
+    p.path([
+      { ...a, inDx: 2 },
+      { ...a, outDy: 5 },
+    ]);
+  }, input);
+  const { context, calls } = recording();
+  renderCanvas(context, marks);
+  assert.ok(!calls.some(([name]) => name === "stroke" || name === "fill"));
+  assert.doesNotMatch(toSvg(marks, input), /<path\b/);
+  assert.equal(marks.commands.length, 6);
+  assert.equal(marks.commands[0].points.length, 2);
+  assert.deepEqual(parseDrawing(JSON.parse(JSON.stringify(marks))), marks);
+  assert.equal(toPgen(marks, { id: "test", name: "Scene" }).children.length, 6);
+});
+
+test("loops, closing handles, repeated vertices and short segments remain drawable", () => {
+  const a = { x: 9, y: 9 };
+  const marks = buildDrawing((p) => {
+    p.bezier(a, { x: 4, y: 2 }, { x: 15, y: 3 }, a);
+    p.path(
+      [
+        { ...a, inDx: -3 },
+        { ...a, outDy: 7 },
+      ],
+      { closed: true },
+    );
+    p.polyline([a, a, { x: 12, y: 9 }]);
+    p.line(a, { x: 9.00001, y: 9 });
+    p.polyline([a, { x: 12, y: 9 }, a]);
+  }, input);
+  const { context, calls } = recording();
+  renderCanvas(context, marks);
+  assert.equal(calls.filter(([name]) => name === "stroke").length, 5);
+  assert.deepEqual(
+    calls.filter(([name]) => name === "bezierCurveTo"),
+    [
+      ["bezierCurveTo", 4, 2, 15, 3, 9, 9],
+      ["bezierCurveTo", 9, 16, 6, 9, 9, 9],
+    ],
+  );
+  const svg = toSvg(marks, input);
+  assert.equal(svg.match(/<path\b/g).length, 5);
+  assert.match(svg, /M9 9 C4 2 15 3 9 9/);
+  assert.match(svg, /C9 16 6 9 9 9 Z/);
+  assert.match(svg, /M9 9 L9.00001 9/);
+});
+
 test("SVG escapes title text, drops extension keys and rejects unsafe attribute data", () => {
   const title = "日本語 🌿<script> \" & '\u0000\ud800";
   const svg = toSvg({ ...drawing, onclick: "bad" }, { ...input, title });

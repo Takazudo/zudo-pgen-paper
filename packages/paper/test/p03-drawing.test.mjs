@@ -154,6 +154,127 @@ test("groups scope transforms, styles and stack, and roll back failed operations
   assert.deepEqual(parseDrawing(JSON.parse(JSON.stringify(drawing))), drawing);
 });
 
+test("an async group cannot mutate its parent after suspension", async () => {
+  const { api, finish } = createDrawingBuilder(input);
+  api.rect(input.box);
+  assert.throws(
+    () =>
+      api.group(async (scope) => {
+        scope.line(a, b);
+        await Promise.resolve();
+        scope.style({ stroke: 17 });
+        scope.ellipse(input.box);
+      }),
+    code("EXECUTION_FAILED"),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  api.rect(input.box);
+  assert.deepEqual(
+    finish().commands.map((m) => [m.type, m.stroke]),
+    [
+      ["rect", 5],
+      ["rect", 5],
+    ],
+  );
+});
+
+test("a failed group restores its random stream and expires before result inspection", () => {
+  const { api } = createDrawingBuilder(input);
+  const expected = createDrawingBuilder(input).api;
+  let getterError;
+  assert.throws(
+    () =>
+      api.group((q) => {
+        q.random();
+        return {
+          get then() {
+            try {
+              q.style({ stroke: 17 });
+            } catch (error) {
+              getterError = error;
+            }
+            return undefined;
+          },
+        };
+      }),
+    code("EXECUTION_FAILED"),
+  );
+  assert.ok(code("EXECUTION_FAILED")(getterError));
+  assert.equal(api.random(), expected.random());
+  api.group((q) => {
+    assert.equal(q.random(), expected.random());
+    assert.throws(
+      () =>
+        q.group((inner) => {
+          inner.random();
+          throw Error("cancel");
+        }),
+      /cancel/,
+    );
+    assert.equal(q.random(), expected.random());
+  });
+  assert.equal(api.random(), expected.random());
+});
+
+test("group methods expire on return, even when detached, nested or retained after failure", () => {
+  const { api, finish } = createDrawingBuilder(input, {
+    maxCommands: 3,
+    maxVertices: 2,
+  });
+  let outer, inner, failed, failedLine;
+  const expired = code("EXECUTION_FAILED");
+  api.group((q) => {
+    outer = q;
+    q.style({ stroke: 4 });
+    q.group((nested) => {
+      inner = nested;
+      nested.style({ stroke: 2 });
+      nested.rect(input.box);
+    });
+    assert.throws(() => inner.ellipse(input.box), expired);
+    q.ellipse(input.box);
+  });
+  assert.throws(
+    () =>
+      api.group((q) => {
+        failed = q;
+        failedLine = q.line;
+        q.save();
+        q.transform([1, 0, 0, 1, 4, 5]);
+        q.line(a, b);
+        throw Error("cancel");
+      }),
+    /cancel/,
+  );
+  for (const scope of [outer, inner, failed]) {
+    const { group, style, save, restore, transform, random, rect } = scope;
+    for (const call of [
+      () => scope.palette,
+      () => group((q) => q.line(a, b)),
+      () => style({ stroke: 17 }),
+      save,
+      restore,
+      () => transform([1, 0, 0, 1, 10, 11]),
+      random,
+      () => rect(input.box),
+    ])
+      assert.throws(call, expired);
+  }
+  assert.throws(() => failedLine(a, b), expired);
+  assert.equal(api.random(), createDrawingBuilder(input).api.random());
+  api.line(a, b);
+  const commands = finish().commands;
+  assert.deepEqual(
+    commands.map((m) => [m.type, m.stroke]),
+    [
+      ["rect", 2],
+      ["ellipse", 4],
+      ["path", 5],
+    ],
+  );
+  assert.equal(commands[2].points[0].x, a.x);
+});
+
 test("affine lowering keeps representable boxes and preserves curved outlines", () => {
   const drawing = buildDrawing((p, g) => {
     p.group((q) => {
@@ -294,6 +415,12 @@ for (const boundary of ["buildDrawing", "group"]) {
         for (const result of [
           async () => { throw Error("immediate"); },
           async () => { await Promise.resolve(); throw Error("deferred"); },
+          ...["method", "getter"].map(kind => () => {
+            const p = Promise.reject(Error("native rejection with shadowed then"));
+            const fail = () => { throw Error("unexpected then access"); };
+            Object.defineProperty(p, "then", kind === "getter" ? { get: fail } : { value: fail });
+            return p;
+          }),
           () => {
             const rejected = Promise.reject(Error("wrapped"));
             return { then: rejected.then.bind(rejected) };
@@ -313,7 +440,20 @@ for (const boundary of ["buildDrawing", "group"]) {
           await new Promise(resolve => setImmediate(resolve));
         }
         assert.deepEqual(builder.finish().commands, []);
+        if (process.argv[2] === "group") {
+          invoke(p => p.rect(input.box));
+          assert.throws(() => invoke(async q => {
+            await Promise.resolve();
+            q.style({ stroke: 17 });
+            q.ellipse(input.box);
+          }), { code: "EXECUTION_FAILED" });
+          await new Promise(resolve => setImmediate(resolve));
+        }
         invoke(p => p.rect(input.box));
+        if (process.argv[2] === "group") {
+          assert.deepEqual(builder.finish().commands.map(m => [m.type,m.stroke]),
+            [["rect",5],["rect",5]]);
+        }
         console.log("recovered");
       `,
       },
