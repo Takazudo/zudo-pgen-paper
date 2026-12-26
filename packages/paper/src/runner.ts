@@ -23,11 +23,15 @@ export function runTrusted<Input extends DrawingInput>(
     );
   const builder = createBuilder(input, TRUSTED_LIMITS);
   const result: unknown = draw(builder.api, input);
-  if (result !== undefined)
+  if (result !== undefined) {
+    // An async callback can satisfy Draw's void return type. Observe its
+    // rejection before reporting the synchronous contract violation.
+    if (result instanceof Promise) void result.catch(() => {});
     throw new PaperError(
       "EXECUTION_FAILED",
       "Expected a synchronous draw function returning void",
     );
+  }
   return parseDrawing(builder.finish(), TRUSTED_LIMITS);
 }
 

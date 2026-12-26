@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import * as paper from "@takazudo/zudo-pgen-paper";
@@ -148,6 +149,35 @@ test("trusted functions have separate ceilings and documents stay inert", () => 
     parseDrawing({ version: 1, commands: [], source: "throw 1" }),
     { version: 1, commands: [] },
   );
+});
+
+test("rejecting async draws fail synchronously without an unhandled rejection", () => {
+  const child = spawnSync(
+    process.execPath,
+    ["--unhandled-rejections=strict", "--input-type=module"],
+    {
+      cwd: new URL(".", import.meta.url),
+      encoding: "utf8",
+      input: `
+        import assert from "node:assert/strict";
+        import * as paper from "@takazudo/zudo-pgen-paper";
+        const builder = paper.createDrawingBuilder ?? (() => ({ api: {} }));
+        const input = {width: 2, height: 2, seed: 0, palette: ["#000000", "#ffffff"]};
+        for (const draw of [
+          async () => { throw Error("immediate"); },
+          async () => { await Promise.resolve(); throw Error("deferred"); },
+        ]) {
+          assert.throws(
+            () => paper.runTrusted(draw, input, builder),
+            (e) => e instanceof paper.PaperError && e.code === "EXECUTION_FAILED",
+          );
+        }
+        setImmediate(() => console.log("alive"));
+      `,
+    },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout.trim(), "alive");
 });
 
 test("plain input allowlist, independent snapshots, byte bounds and no policy escalation", async () => {

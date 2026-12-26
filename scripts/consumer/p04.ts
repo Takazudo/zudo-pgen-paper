@@ -3,6 +3,7 @@ import {
   runTrusted,
   GUEST_LIMITS,
   type BuilderFactory,
+  type Draw,
   type GuestWorker,
   type GuestInput,
   type GuestResponse,
@@ -26,6 +27,12 @@ export async function draw(
   input: GuestInput,
 ): Promise<GuestResponse> {
   if (false) {
+    // TypeScript accepts async callbacks for a void return type.
+    const rejected: Draw<GuestInput> = async () => {
+      throw new Error("Unexpected async draw");
+    };
+    runTrusted(rejected, input, createBuilder);
+
     // @ts-expect-error Guest source cannot select the trusted entry point.
     runTrusted("function draw() {}", input, createBuilder);
   }
