@@ -174,9 +174,12 @@ export async function startGuestWorker(port: GuestWorkerPort): Promise<void> {
   if ("document" in globalThis) throw new Error("Use a dedicated worker");
   try {
     const vm = await newQuickJSWASMModuleFromVariant(variant);
-    // Pay lazy WASM compilation costs during startup in a disposable runtime.
-    // The host startup watchdog is already active. No request has been received.
-    vm.evalCode("JSON.stringify([{ x: 0, y: 0 }])");
+    // Compile the group bridge in a disposable VM under the startup watchdog.
+    // This fixed sample runs before any request or guest source is received.
+    vm.evalCode(`"use strict"; (${bridge})(
+      p => p.group(q => q.rect({x: 0, y: 0, width: 1, height: 1}, {stroke: q.random()})),
+      {palette: ["#000000", "#ffffff"], seed: 1}
+    )`);
     let used = false;
     port.addEventListener("message", ({ data }) => {
       if (used) return;
