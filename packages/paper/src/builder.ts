@@ -158,11 +158,14 @@ function point(p: Point): Point {
 }
 
 function synchronous(result: unknown) {
-  if (result && typeof (result as { then?: unknown }).then === "function") {
-    // A rejected async function would otherwise also produce an unhandled rejection.
-    if (result instanceof Promise) void result.catch(() => {});
-    throw new PaperError("EXECUTION_FAILED", "Expected synchronous drawing");
-  }
+  if (result === undefined) return;
+  // Observe native promises and structural thenables on a fresh promise. This
+  // also catches a throwing then getter without using a caller's catch method.
+  void new Promise<unknown>((resolve) => resolve(result)).catch(() => {});
+  throw new PaperError(
+    "EXECUTION_FAILED",
+    "Expected a synchronous callback returning void",
+  );
 }
 
 function checkInput(input: DrawingInput) {

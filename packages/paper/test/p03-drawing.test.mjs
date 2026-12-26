@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   buildDrawing,
   createDrawingBuilder,
@@ -271,6 +272,57 @@ test("malformed input, paint and callback results fail closed", () => {
   );
   assert.throws(() => p.group(async () => {}), code("EXECUTION_FAILED"));
 });
+
+for (const boundary of ["buildDrawing", "group"]) {
+  test(`${boundary} rejects asynchronous results without leaking rejections`, () => {
+    const child = spawnSync(
+      process.execPath,
+      ["--unhandled-rejections=strict", "--input-type=module", "-", boundary],
+      {
+        cwd: new URL(".", import.meta.url),
+        encoding: "utf8",
+        timeout: 10_000,
+        input: `
+        import assert from "node:assert/strict";
+        import { buildDrawing, createDrawingBuilder, PaperError } from "@takazudo/zudo-pgen-paper";
+        const input = ${JSON.stringify(input)};
+        const builder = createDrawingBuilder(input);
+        const invoke = process.argv[2] === "group"
+          ? draw => builder.api.group(draw)
+          : draw => buildDrawing(draw, input);
+
+        for (const result of [
+          async () => { throw Error("immediate"); },
+          async () => { await Promise.resolve(); throw Error("deferred"); },
+          () => {
+            const rejected = Promise.reject(Error("wrapped"));
+            return { then: rejected.then.bind(rejected) };
+          },
+          () => {
+            const rejected = Promise.reject(Error("shadowed catch"));
+            rejected.catch = () => { throw Error("unexpected catch call"); };
+            return rejected;
+          },
+          () => ({ get then() { throw Error("getter"); } }),
+          () => ({ then() { throw Error("then"); } }),
+        ]) {
+          assert.throws(() => invoke(p => {
+            p.rect(input.box);
+            return result();
+          }), e => e instanceof PaperError && e.code === "EXECUTION_FAILED");
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        assert.deepEqual(builder.finish().commands, []);
+        invoke(p => p.rect(input.box));
+        console.log("recovered");
+      `,
+      },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(child.stdout.trim(), "recovered");
+  });
+}
 
 test("interchange turns one ordered operation into local editable layers", () => {
   const drawing = buildDrawing((p, g) => {
