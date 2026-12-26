@@ -5,3 +5,26 @@ sidebar_position: 5
 ---
 
 色は # に続けて sRGB の 16 進数を 6 桁指定します。パレットには最低 2 色必要です。シード、色順、操作データを一緒に保存します。Draw 内では paper.random() を一定の順序で呼びます。プレビュー用に 1 回余計に呼ぶと後の選択がずれるので、プレビューは別に実行します。
+
+## 乱数列の再現
+
+シードは符号なし 32 ビット整数です。createRandom は 0 をそのまま使います。createPaperRandom と描画 API は 0 を 31 として扱います。
+
+```ts
+import {
+  createRandom,
+  createPaperRandom,
+  buildDrawing,
+} from "@takazudo/zudo-pgen-paper";
+const a = createRandom(0),
+  b = createRandom(0);
+for (let i = 0; i < 8; i++) if (a() !== b()) throw Error("Replay");
+const stream = createPaperRandom(31);
+buildDrawing(
+  (p) => {
+    if (p.random() !== stream() || p.color(0.5) !== "#808080")
+      throw Error("Palette or seed");
+  },
+  { width: 32, height: 32, seed: 0, palette: ["#000000", "#ffffff"] },
+);
+```

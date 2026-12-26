@@ -4,7 +4,7 @@ description: "v1 のエントリーポイントから公開する値と型です
 sidebar_position: 1
 ---
 
-`@takazudo/zudo-pgen-paper` から読み込みます。次の関数は同期的に動作します。
+`@takazudo/zudo-pgen-paper` から読み込みます。ルートの読み込みに DOM は不要です。ゲストの実行は非同期です。
 
 ## 描画データ
 
@@ -21,13 +21,41 @@ sidebar_position: 1
 
 閉じたパスも含め、パスにはアンカーが 2 個以上必要です。線幅と長方形の角丸の半径には 0 以上の値を指定します。線幅が 0 の場合は塗りの色が必要です。
 
-## ツールの型
+任意のスタイル項目は opacity（0〜1）、lineJoin（round、bevel、miter）、lineCap（round、butt、square）です。描画時の既定値は不透明度 1、線端は round、線の接合はパスが round、長方形と楕円が miter です。
 
-`Draw<Input>` は `DrawingApi` と `DrawingInput` を受け取り、戻り値は void です。以下はホストとの契約です。
+## 幾何計算と変換
 
-- rect(box, options?) と ellipse(box, options?) にはスタイルの一部を渡せます。radius は rect 専用です。
-- line(from, to, options?) と path(points, options?) も同様です。closed は path 専用です。既定では開いたパス、パレットの先頭色、線幅 5、塗りなしです。
-- mix(from, to, t) と random() は数値、color(t) は Color を返します。
+- `finite` は数値を検証します。`point`、`add`、`subtract`、`distance`、`normalize`、`polar` は点とベクトルの操作に使います。`mix` は数値、`mixPoint` は点を補間します。
+- `translate`、`rotate`、`scale` は 6 要素の行列を返します。`multiply(left, right)` は右側から適用します。`inverse`、`localToCanvas`、`canvasToLocal` で座標を変換します。`transformVector` は平行移動を除きます。`transformPathPoint` は相対ハンドルも変換します。
+- `cubicControls(a, b)` は制御点の絶対座標を返します。`cubicAt(curve, t)` は 4 点からなる 3 次曲線上の位置を 0〜1 の t から求めます。
+- `pathBounds` は曲線の極値を考慮します。`controlBounds` はハンドルを含めます。`commandBounds` は線幅を考慮できます。`expandBounds` と `boundsOverlap` で範囲の重なりを調べます。
+
+## パスの計測と判定
+
+Contour は points と closed を持ちます。幾何計算の境界は幅や高さが 0 でも扱えます。長方形と楕円の描画には正の寸法が必要です。
+
+- `flattenPath`、`pathLength`、`resamplePath`、`nearestPoint` はパスを近似します。`measurePath(path)` の結果は length、at(offset)、nearest(query) で再利用できます。許容誤差の既定値は描画単位で 0.01 です。
+- `segmentInterval` は矩形内のパラメーター区間または null を返します。`clipPath` は除外領域を引いた枠内の断片を返します。`offsetPath` は折れ線に近似した輪郭をずらします。
+- `segmentIntersections` と `pathIntersections` は交点を返します。`containsPoint` の既定は偶奇規則です。`pathsCollide` では間隔も指定できます。
+
+## 描画の組み立て
+
+`buildDrawing(draw, input, limits?)` は戻り値が undefined の信頼できる同期関数を実行します。段階的に作る場合は `createDrawingBuilder(input, limits?)` の api で描き、finish() で取り出します。DrawingInput には正の幅と高さ、符号なし 32 ビットのシード、2 色以上のパレットを指定します。
+
+- `rect`、`ellipse`、`circle` はスタイルの一部を受け取ります。rect には角丸の半径を追加できます。circle には中心と半径を指定します。
+- `line`、`polyline`、`path`、`bezier` はパスを作ります。polyline と path には closed を指定できます。bezier には始点と終点の間に絶対座標の制御点を 2 個指定します。
+- `style` は配色と線を変更します。既定値はパレットの先頭色、線幅 5、塗りなしです。`save` と `restore` は対にします。`transform` は変換行列を右から掛け、線幅を保ちます。`group` は状態を局所化し、コールバックが失敗した場合はその中のコマンドを破棄します。
+- `palette` から色を参照できます。`color(t)` は t を 0〜1 に制限して色を補間します。`mix` は数値を補間します。`random()` は Paper の乱数列を使います。`createRandom(seed)` は 0 を保持し、`createPaperRandom(seed)` は 0 を 31 に変換します。
+
+## 描画と受け渡し
+
+- `renderCanvas(context, drawing)` は指定した 2D コンテキストに描きます。
+- `toSvg(drawing, options)` は正の幅と高さ、任意のタイトルを受け取り SVG 文字列を返します。
+- `toPgen(drawing, options)` には id と name を渡します。図形が 0 個なら null、1 個ならレイヤー、複数なら順序を維持したグループを返します。
+
+## 実行
+
+`runTrusted(draw, input, createDrawingBuilder)` は出力に TRUSTED_LIMITS を適用します。外部ソースには `createGuestRunner(createDrawingBuilder, createWorker)` を使い、run(request) の結果を await します。実行中の要求は cancel(id) で中止します。startGuestWorker は専用ワーカー内だけで `@takazudo/zudo-pgen-paper/worker` から読み込みます。GUEST_LIMITS と設定手順は[スクリプトの実行と安全性](/ja/docs/guides/safety/)を参照してください。
 
 `GuestRequest` には id、source、input、`ExecutionLimits` を指定します。描画制限に maxSourceBytes、maxInputBytes、maxOutputBytes、maxMemoryBytes、timeoutMs が加わります。`GuestResponse` の ok で分岐し、drawing または error を読みます。
 

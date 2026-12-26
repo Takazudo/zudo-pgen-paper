@@ -26,3 +26,15 @@ const arch = createDrawing([
 ]);
 if (arch.commands[0]?.type !== "path") throw Error("Missing path");
 ```
+
+## 曲線上の点を求める
+
+相対ハンドルを絶対座標の制御点に変換します。パラメーター t の割合と弧長の割合は異なることがあります。
+
+```ts
+import { cubicAt, cubicControls } from "@takazudo/zudo-pgen-paper";
+const a = { x: 0, y: 30, outDy: -30 },
+  b = { x: 40, y: 30, inDy: -30 };
+const top = cubicAt([a, ...cubicControls(a, b), b], 0.5);
+if (top.x !== 20 || top.y !== 7.5) throw Error("Arch");
+```

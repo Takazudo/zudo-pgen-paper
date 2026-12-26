@@ -4,7 +4,7 @@ description: "JSON の往復と描画処理を確認します。"
 sidebar_position: 7
 ---
 
-バージョンとコマンドを一緒に保存します。この例では v1 のデータ API を使います。Canvas と SVG のアダプターは統合待ちです。どちらも塗りの後に線を描きます。開いたパスを塗っても輪郭線は閉じません。ズームはアプリ側で一度だけ適用します。
+バージョンとコマンドを一緒に保存します。この例では v1 のデータ API を使います。Canvas と SVG ではどちらも塗りの後に線を描きます。開いたパスを塗っても輪郭線は閉じません。ズームはアプリ側で一度だけ適用します。
 
 ```ts
 import { createDrawing, parseDrawing } from "@takazudo/zudo-pgen-paper";
@@ -25,4 +25,60 @@ const restored = parseDrawing(JSON.parse(saved), {
   maxVertices: 0,
 });
 if (JSON.stringify(restored) !== saved) throw Error("Changed drawing");
+```
+
+## 1 つの描画から 3 種類の出力を得る
+
+ブラウザーでこのモジュールを実行します。金色の背景に青いアーチを重ねます。線の内側のピクセル、SVG の描画順、2 番目のレイヤーのローカル座標を確認します。アプリでは操作ごとに一意の ID を指定します。
+
+```ts
+// browser
+import {
+  buildDrawing,
+  renderCanvas,
+  toSvg,
+  toPgen,
+  point,
+} from "@takazudo/zudo-pgen-paper";
+const drawing = buildDrawing(
+  (p) => {
+    p.rect(
+      { x: 0, y: 0, width: 60, height: 50 },
+      { fill: "#ffbc48", stroke: 0 },
+    );
+    p.bezier(point(10, 40), point(10, 8), point(50, 8), point(50, 40), {
+      stroke: 4,
+    });
+  },
+  { width: 60, height: 50, seed: 31, palette: ["#143452", "#ffbc48"] },
+);
+const canvas = document.createElement("canvas");
+canvas.width = 60;
+canvas.height = 50;
+const ctx = canvas.getContext("2d");
+if (!ctx) throw Error("Canvas unavailable");
+renderCanvas(ctx, drawing);
+document.body.append(canvas);
+if (
+  ctx.getImageData(30, 16, 1, 1).data[0] !== 20 ||
+  ctx.getImageData(1, 1, 1, 1).data[0] !== 255
+)
+  throw Error("Paint order");
+const svg = toSvg(drawing, { width: 60, height: 50 });
+if (
+  !svg.includes("<rect ") ||
+  svg.indexOf("<path ") < svg.indexOf("<rect ") ||
+  !svg.includes("C10 8 50 8 50 40")
+)
+  throw Error("SVG");
+const op = toPgen(drawing, { id: "badge-1", name: "Arch" });
+if (!op || !("children" in op)) throw Error("Expected group");
+const path = op.children[1];
+if (
+  path?.type !== "path" ||
+  path.transform.x !== 10 ||
+  path.points[0]?.x !== 0 ||
+  path.points[0]?.outDy !== -32
+)
+  throw Error("Local path");
 ```
