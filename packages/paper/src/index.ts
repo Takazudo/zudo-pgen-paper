@@ -25,3 +25,12 @@ export type {
 } from "./execution.js";
 export * from "./geometry.js";
 export { createRandom, createPaperRandom } from "./random.js";
+export { GUEST_LIMITS, type GuestInput } from "./guest-data.js";
+export type { BuilderFactory } from "./guest-output.js";
+export {
+  createGuestRunner,
+  runTrusted,
+  TRUSTED_LIMITS,
+  type GuestRunner,
+  type GuestWorker,
+} from "./runner.js";
