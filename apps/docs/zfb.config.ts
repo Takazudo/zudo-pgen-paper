@@ -12,6 +12,8 @@ export default defineConfig(
     headerBrand: { icon: "/mark.svg" },
     trailingSlash: true,
     cjkFriendly: true,
+    // Include the execution and error sections at the end of the API reference.
+    searchMaxBodyLength: 12000,
     home: {
       wide: true,
       introMarkdown:

@@ -8,7 +8,8 @@
     "preview": "zfb preview",
     "predev": "node ../prepare.mjs",
     "prebuild": "node ../prepare.mjs && npm run test:examples",
-    "test:examples": "node scripts/examples.mjs"
+    "test:examples": "node scripts/examples.mjs",
+    "postbuild": "node scripts/check-search.mjs"
   },
   "dependencies": {
     "@takazudo/zfb": "10.2.0",
