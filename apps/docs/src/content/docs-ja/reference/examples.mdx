@@ -1,0 +1,24 @@
+---
+title: "実行例"
+description: "空の描画と未対応バージョンの拒否を確認します。"
+sidebar_position: 3
+---
+
+空の描画は上限が 0 でも通ります。バージョンを 2 にすると未対応の分岐に入ります。関係のない例外は再送出して失敗を見逃さないようにします。
+
+```ts
+import {
+  createDrawing,
+  parseDrawing,
+  PaperError,
+} from "@takazudo/zudo-pgen-paper";
+
+const empty = createDrawing([], { maxCommands: 0, maxVertices: 0 });
+try {
+  parseDrawing({ ...empty, version: 2 });
+  throw Error("Unexpected version accepted");
+} catch (error) {
+  if (!(error instanceof PaperError) || error.code !== "UNSUPPORTED_VERSION")
+    throw error;
+}
+```
