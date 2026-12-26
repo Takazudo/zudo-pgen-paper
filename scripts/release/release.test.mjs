@@ -8,10 +8,16 @@ import {
 } from "./package.mjs";
 import { next } from "./candidate.mjs";
 import { validateBinding, validateRun } from "./admit.mjs";
-import { draft, finalize, reserve, tagState } from "./github.mjs";
-import { checkVersion, registryState, provenance } from "./registry.mjs";
+import { reservation } from "./github.mjs";
+import {
+  checkVersion,
+  registryState,
+  provenance,
+  verifyAudit,
+} from "./registry.mjs";
 
 const c = {
+  maintainer: "approved",
   version: "0.1.0",
   base: "b".repeat(40),
   head: "c".repeat(40),
@@ -126,7 +132,9 @@ const entry = {
   dist: { integrity: c.integrity },
   _npmUser: { trustedPublisher: { id: "github" } },
 };
+c.claim = reservation(c, "1", "42", "1");
 const doc = {
+  maintainers: [{ name: c.maintainer }],
   name: packageName,
   versions: { [c.version]: entry },
   "dist-tags": { latest: c.version },
@@ -174,7 +182,13 @@ test("only known older package permits upload", async () => {
   assert.equal(
     checkVersion(c, {
       ...doc,
-      versions: { "0.0.0-stage": {} },
+      versions: {
+        "0.0.0-stage": {
+          name: packageName,
+          version: "0.0.0-stage",
+          _npmUser: { name: c.maintainer },
+        },
+      },
       "dist-tags": { latest: "0.0.0-stage" },
     }),
     "absent",
@@ -215,34 +229,78 @@ test("existing version requires matching provenance subject and source", async (
   await assert.rejects(registryState(c, () => doc));
 });
 
-test("resume tag, draft, uncertain upload and finalization without duplicate writes", async (t) => {
-  t.mock.property(process, "env", {
-    ...process.env,
-    GITHUB_RUN_ID: "42",
-    GITHUB_RUN_ATTEMPT: "1",
-  });
-  let release, ref;
-  const writes = [];
-  const request = async (path, method, data) => {
-    if (method) writes.push([method, path]);
-    if (path === "git/refs")
-      ref = { ref: data.ref, object: { type: "commit", sha: data.sha } };
-    else if (path.startsWith("git/matching-refs/")) return ref ? [ref] : [];
-    else if (path.startsWith("releases?")) return release ? [release] : [];
-    else if (path === "releases")
-      release = { ...data, id: 1, prerelease: false, html_url: "mock" };
-    else if (path === "releases/1") return Object.assign(release, data);
-    else assert.fail(path);
+test("unknown or wrong npm owner and wrong publisher cannot authorize publication", () => {
+  const stage = "0.0.0-stage";
+  const placeholder = {
+    ...doc,
+    versions: {
+      [stage]: {
+        name: packageName,
+        version: stage,
+        _npmUser: { name: "other" },
+      },
+    },
+    "dist-tags": { latest: stage },
   };
-  await draft(c, request);
-  await draft(c, request);
-  assert.equal(writes.length, 2);
-  assert.equal(await reserve(c, "absent", request), "publish");
-  await assert.rejects(reserve(c, "absent", request));
-  assert.equal(await reserve(c, "present", request), "verify");
-  await finalize(c, request);
-  await finalize(c, request);
-  assert.equal(writes.length, 4);
-  ref.object.sha = c.head;
-  await assert.rejects(tagState(c, request));
+  assert.throws(() => checkVersion(c, placeholder), /placeholder publisher/);
+  for (const maintainers of [undefined, [], [{ name: "other" }]]) {
+    assert.throws(
+      () => checkVersion(c, { ...doc, maintainers }),
+      /approved npm maintainer/,
+    );
+    assert.throws(
+      () => checkVersion(c, { ...placeholder, maintainers }),
+      /approved npm maintainer/,
+    );
+  }
+  for (const trustedPublisher of [{ id: "gitlab" }, "github", {}]) {
+    assert.throws(
+      () =>
+        checkVersion(c, {
+          ...doc,
+          versions: {
+            [c.version]: { ...entry, _npmUser: { trustedPublisher } },
+          },
+        }),
+      /GitHub trusted publisher/,
+    );
+  }
+});
+test("registry and independently verified bundle must match the original run even on recovery", () => {
+  const lock = {
+    packages: {
+      ["node_modules/" + packageName]: {
+        version: c.version,
+        integrity: c.integrity,
+      },
+    },
+  };
+  const report = {
+    missing: [],
+    invalid: [],
+    verified: [
+      {
+        name: packageName,
+        version: c.version,
+        registry: "https://registry.npmjs.org/",
+        attestationBundles: attest(proof).attestations,
+      },
+    ],
+  };
+  assert.equal(
+    verifyAudit(c, lock, report),
+    proof.predicate.runDetails.metadata.invocationId,
+  );
+  for (const change of [{ verified: [] }, { missing: [{}] }, { invalid: [{}] }])
+    assert.throws(() => verifyAudit(c, lock, { ...report, ...change }));
+  for (const suffix of ["42/attempts/5", "564/attempts/1"]) {
+    const other = structuredClone(proof);
+    other.predicate.runDetails.metadata.invocationId =
+      url + "/actions/runs/" + suffix;
+    assert.throws(() => provenance(c, attest(other)));
+    const changed = structuredClone(report);
+    changed.verified[0].attestationBundles = attest(other).attestations;
+    assert.throws(() => verifyAudit(c, lock, changed));
+  }
+  assert.throws(() => provenance({ ...c, claim: null }, attest(proof)));
 });
