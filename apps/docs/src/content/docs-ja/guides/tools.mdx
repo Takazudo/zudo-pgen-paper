@@ -1,0 +1,36 @@
+---
+title: "ツールの作成"
+description: "信頼できる同期コールバックに型を付けます。"
+sidebar_position: 8
+---
+
+DrawingInput に操作データを追加します。アプリでツールの識別情報、引数、選択した形状を検証します。runTrusted は監査済みの同期関数専用です。上限はコマンド 1,800 個、アンカー合計 90,000 個です。処理はホスト権限で動き、実行中は呼び出し元をブロックします。時間とメモリは別途制限します。
+
+```ts
+import {
+  runTrusted,
+  createDrawingBuilder,
+  type Draw,
+  type DrawingInput,
+  type Point,
+} from "@takazudo/zudo-pgen-paper";
+type Drag = DrawingInput & { start: Point; end: Point };
+const draw: Draw<Drag> = (p, g) => {
+  p.line(g.start, g.end);
+};
+const result = runTrusted(
+  draw,
+  {
+    width: 100,
+    height: 60,
+    seed: 4,
+    palette: ["#336699", "#FFBC48"],
+    start: { x: 2, y: 6 },
+    end: { x: 80, y: 40 },
+  },
+  createDrawingBuilder,
+);
+const line = result.commands[0];
+if (line?.type !== "path" || line.points[1]?.x !== 80)
+  throw Error("Missing endpoint");
+```

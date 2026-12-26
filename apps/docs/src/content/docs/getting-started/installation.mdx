@@ -1,0 +1,14 @@
+---
+title: "Installation"
+description: "Build the ESM package from a checkout."
+sidebar_position: 2
+---
+
+Use Node 26.15.0 at the root of [the repository](https://github.com/Takazudo/zudo-pgen-paper). Before the first npm release, use the local workspace package.
+
+```sh
+npm ci
+npm run build:package
+```
+
+Save the next example as first.ts in that directory and run `node first.ts`. Rebuild after changing Paper.

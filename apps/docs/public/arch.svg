@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="240" viewBox="-20 -9 80 48">
+  <rect x="-20" y="-9" width="80" height="48" rx="2" fill="#f5f6f5"/>
+  <path d="M0 30V0M40 30V0" stroke="#9A4919" stroke-width=".5" stroke-dasharray="1"/>
+  <path d="M0 30C0 0 40 0 40 30" fill="none" stroke="#143452" stroke-width="3"/>
+  <g fill="#FFBC48" stroke="#143452" stroke-width=".4">
+    <circle r="1.4"/><circle cx="40" r="1.4"/>
+    <circle cy="30" r="1.4"/><circle cx="40" cy="30" r="1.4"/>
+  </g>
+  <g font-size="3" fill="#143452" text-anchor="middle" font-family="monospace">
+    <text y="-3">(0, 0)</text><text x="40" y="-3">(40, 0)</text>
+    <text y="36">(0, 30)</text><text x="40" y="36">(40, 30)</text>
+  </g>
+</svg>

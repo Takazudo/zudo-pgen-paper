@@ -1,0 +1,15 @@
+---
+title: "Introduction"
+description: "Pass one drawing between Node, workers and browsers."
+sidebar_position: 1
+---
+
+Paper turns a list of marks into portable vector data. A badge can travel from a Node process to a browser as plain JSON. The package entry point loads without a DOM or a canvas.
+
+## Who does what?
+
+1. Your application converts pointer positions to drawing units and chooses a palette.
+2. A tool produces commands. Paper checks their geometry and paint.
+3. Your application saves the drawing or sends it to a renderer. Layers, selection and undo stay in the application.
+
+Start with [Installation](/docs/getting-started/installation/).

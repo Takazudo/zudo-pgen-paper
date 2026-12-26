@@ -1,0 +1,40 @@
+---
+title: "Bezier Curves"
+description: "Bend a segment with relative handles."
+sidebar_position: 3
+---
+
+Add the outgoing vector to the first anchor and the incoming vector to the next. Here the controls are (0, 0) and (40, 0). The arch rises because both y offsets are negative. Omitted components are zero. Closing uses the last outgoing and first incoming vectors.
+
+![The handles extend 30 units above their anchors.](/arch.svg)
+
+```ts
+import { createDrawing } from "@takazudo/zudo-pgen-paper";
+
+const arch = createDrawing([
+  {
+    type: "path",
+    closed: false,
+    points: [
+      { x: 0, y: 30, outDy: -30 },
+      { x: 40, y: 30, inDy: -30 },
+    ],
+    ink: "#143452",
+    stroke: 3,
+    fill: null,
+  },
+]);
+if (arch.commands[0]?.type !== "path") throw Error("Missing path");
+```
+
+## Sample the arch
+
+Convert relative handles to absolute control points. The parameter t is a fraction of the parameter interval, which can differ from the fraction of arc length.
+
+```ts
+import { cubicAt, cubicControls } from "@takazudo/zudo-pgen-paper";
+const a = { x: 0, y: 30, outDy: -30 },
+  b = { x: 40, y: 30, inDy: -30 };
+const top = cubicAt([a, ...cubicControls(a, b), b], 0.5);
+if (top.x !== 20 || top.y !== 7.5) throw Error("Arch");
+```
