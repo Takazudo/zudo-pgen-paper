@@ -157,3 +157,17 @@ test("bounds margins include edge contact and reject impossible extents", () => 
   rejects(() => expandBounds(box, -4));
   rejects(() => expandBounds({ x: 1e308, y: 0, width: 1e308, height: 1 }, 0));
 });
+
+test("exact quarter turns preserve native boxes without erasing small rotations", () => {
+  const quarter = Math.PI / 2;
+  assert.deepEqual(rotate(quarter), [0, 1, -1, 0, 0, 0]);
+  assert.deepEqual(rotate(-quarter), [0, -1, 1, 0, 0, 0]);
+  assert.deepEqual(rotate(3 * quarter), rotate(-quarter));
+  assert.deepEqual(rotate(-3 * quarter), rotate(quarter));
+  assert.deepEqual(rotate(2 * quarter), [-1, 0, 0, -1, 0, 0]);
+  assert.deepEqual(rotate(-4 * quarter), [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(rotate(5 * quarter), rotate(quarter));
+  assert.notEqual(rotate(quarter + Number.EPSILON)[0], 0);
+  assert.notEqual(rotate(1e-18)[1], 0);
+  rejects(() => rotate(Infinity));
+});

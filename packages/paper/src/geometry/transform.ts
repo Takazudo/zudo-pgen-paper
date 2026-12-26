@@ -34,6 +34,14 @@ export function translate(x: number, y: number): Matrix {
 }
 
 export function rotate(radians: number): Matrix {
+  // Adapters can preserve a native rectangle or ellipse at exact right angles.
+  // Do not snap a nearby rotation or a caller's small affine shear.
+  const angle = finite(radians) % (2 * Math.PI);
+  const quarter = Math.PI / 2;
+  if (angle === 0) return scale(1);
+  if (Math.abs(angle) === Math.PI) return scale(-1);
+  if (angle === quarter || angle === -3 * quarter) return [0, 1, -1, 0, 0, 0];
+  if (angle === -quarter || angle === 3 * quarter) return [0, -1, 1, 0, 0, 0];
   const { x, y } = polar(radians);
   return matrix(x, y, -y, x, 0, 0);
 }
