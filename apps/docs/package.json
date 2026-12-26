@@ -6,8 +6,8 @@
     "build": "zfb build --strict-broken",
     "dev": "zfb dev --host 127.0.0.1",
     "preview": "zfb preview",
-    "predev": "node ../prepare.mjs",
-    "prebuild": "node ../prepare.mjs && npm run test:examples",
+    "predev": "node ../prepare.mjs && node scripts/playground-worker.mjs",
+    "prebuild": "node ../prepare.mjs && npm run test:examples && node scripts/playground-worker.mjs",
     "test:examples": "node scripts/examples.mjs",
     "postbuild": "node scripts/check-search.mjs"
   },
