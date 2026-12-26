@@ -100,14 +100,16 @@ function execute(vm: QuickJSWASMModule, request: GuestRequest): string {
     rt.setMemoryLimit(limits.maxMemoryBytes);
     rt.setMaxStackSize(256 * 1024);
     rt.removeModuleLoader();
-    const deadline = performance.now() + limits.timeoutMs;
-    const expired = () => performance.now() >= deadline;
-    rt.setInterruptHandler(expired);
     const ctx = rt.newContext({
       intrinsics: { ...DefaultIntrinsics, Date: false },
     });
     try {
       const program = `"use strict";\n${source}\n;(${bridge})(draw, ${JSON.stringify(input)});`;
+      // Only VM startup and trusted request preparation precede the deadline.
+      // Parsing and executing every byte of guest source share the same budget.
+      const deadline = performance.now() + limits.timeoutMs;
+      const expired = () => performance.now() >= deadline;
+      rt.setInterruptHandler(expired);
       const result = ctx.evalCode(program, "guest.js", { type: "global" });
       try {
         if (expired())
@@ -142,6 +144,9 @@ export async function startGuestWorker(port: GuestWorkerPort): Promise<void> {
   if ("document" in globalThis) throw new Error("Use a dedicated worker");
   try {
     const vm = await newQuickJSWASMModuleFromVariant(variant);
+    // Pay lazy WASM compilation costs during startup in a disposable runtime.
+    // The host startup watchdog is already active. No request has been received.
+    vm.evalCode("JSON.stringify([{ x: 0, y: 0 }])");
     let used = false;
     port.addEventListener("message", ({ data }) => {
       if (used) return;
