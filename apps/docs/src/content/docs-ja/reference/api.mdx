@@ -19,6 +19,8 @@ sidebar_position: 1
 
 `Point` は x と y、`Box` はさらに width と height を持ちます。`PathPoint` には inDx、inDy、outDx、outDy を追加できます。数値はすべて有限値です。
 
+閉じたパスも含め、パスにはアンカーが 2 個以上必要です。線幅と長方形の角丸の半径には 0 以上の値を指定します。線幅が 0 の場合は塗りの色が必要です。
+
 ## ツールの型
 
 `Draw<Input>` は `DrawingApi` と `DrawingInput` を受け取り、戻り値は void です。以下はホストとの契約です。
@@ -31,4 +33,4 @@ sidebar_position: 1
 
 ## エラー
 
-`PaperError.toJSON()` は code と message を含む `PaperFailure` を返します。`PaperErrorCode` で分岐します。形式や制限値の不備は INVALID_INPUT、未対応の正のバージョンは UNSUPPORTED_VERSION、図形の不備は INVALID_COMMAND、上限超過は LIMIT_EXCEEDED です。ゲスト用には TIMEOUT、CANCELLED、EXECUTION_FAILED もあります。
+`PaperError.toJSON()` は code と message を含む `PaperFailure` を返します。`PaperErrorCode` で分岐します。形式や制限値の不備は INVALID_INPUT です。バージョンには正の安全な整数を指定します。小数や安全な整数の範囲を超える値は INVALID_INPUT です。1 以外の正の安全な整数の場合に限り UNSUPPORTED_VERSION になります。図形の不備は INVALID_COMMAND、上限超過は LIMIT_EXCEEDED です。ゲスト用には TIMEOUT、CANCELLED、EXECUTION_FAILED もあります。

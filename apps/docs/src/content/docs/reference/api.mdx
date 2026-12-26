@@ -19,6 +19,8 @@ Import from `@takazudo/zudo-pgen-paper`. The following functions are synchronous
 
 `Point` has x and y. `Box` adds width and height. `PathPoint` adds optional inDx, inDy, outDx and outDy. All numbers must be finite.
 
+A path needs at least two anchors, even when closed. Stroke width and rectangle radius must be nonnegative. A zero-width stroke requires a non-null fill.
+
 ## Tool interfaces
 
 `Draw<Input>` receives a `DrawingApi` and a `DrawingInput` and returns void. These interfaces describe the host contract.
@@ -31,4 +33,4 @@ Import from `@takazudo/zudo-pgen-paper`. The following functions are synchronous
 
 ## Errors
 
-`PaperError.toJSON()` returns a `PaperFailure` with code and message. Branch on `PaperErrorCode`. INVALID_INPUT covers malformed envelopes and limits. UNSUPPORTED_VERSION signals a different positive version. INVALID_COMMAND and LIMIT_EXCEEDED identify bad marks and excessive counts. The guest protocol adds TIMEOUT, CANCELLED and EXECUTION_FAILED.
+`PaperError.toJSON()` returns a `PaperFailure` with code and message. Branch on `PaperErrorCode`. INVALID_INPUT covers malformed envelopes and limits. A version must be a positive safe integer. Fractional versions and unsafe integers give INVALID_INPUT. Only a positive safe integer other than 1 gives UNSUPPORTED_VERSION. INVALID_COMMAND and LIMIT_EXCEEDED identify bad marks and excessive counts. The guest protocol adds TIMEOUT, CANCELLED and EXECUTION_FAILED.
