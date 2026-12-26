@@ -23,3 +23,21 @@ export {
   controlBounds,
   commandBounds,
 } from "./geometry/bounds.js";
+export {
+  type PathSample,
+  type PathMeasure,
+  type NearestPoint,
+  flattenPath,
+  measurePath,
+  nearestPoint,
+  pathLength,
+  resamplePath,
+} from "./geometry/measure.js";
+export { segmentInterval, clipPath, offsetPath } from "./geometry/clip.js";
+export {
+  type FillRule,
+  segmentIntersections,
+  pathIntersections,
+  containsPoint,
+  pathsCollide,
+} from "./geometry/spatial.js";
