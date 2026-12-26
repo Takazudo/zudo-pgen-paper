@@ -1,0 +1,13 @@
+---
+title: "Script Execution and Safety"
+description: "Separate external text from trusted code."
+sidebar_position: 9
+---
+
+Keep pasted source inert until an explicit run. The guest protocol is a type contract. Until an isolated runner is available, leave external execution disabled.
+
+## Host checklist
+
+1. Bound UTF-8 bytes before decoding. Copy plain input, allocate a unique request ID and choose all limits in trusted code.
+2. Expose only drawing operations and copied input inside the isolated guest. Deny host objects, imports, storage, network and DOM access.
+3. Cancel by ID, discard late replies and validate output again with parseDrawing. On failure keep the previous drawing intact. Never execute fields of a drawing.

@@ -1,0 +1,7 @@
+---
+title: "Colors and Randomness"
+description: "Keep a tool reproducible with a palette and seed."
+sidebar_position: 5
+---
+
+Use six sRGB hex digits after #. A palette needs at least two colors. Save the seed, palette order and gesture together. In a Draw callback consume paper.random() in a consistent order. An extra call for a preview shifts every subsequent choice, so use a fresh invocation for previews.

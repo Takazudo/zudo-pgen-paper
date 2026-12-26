@@ -1,0 +1,18 @@
+---
+title: "Coordinate System"
+description: "Map screen positions into drawing units."
+sidebar_position: 1
+---
+
+The top left is (0, 0). Move right to increase x and down to increase y. Positive rotation runs clockwise in radians. Negative and fractional coordinates are valid. The host supplies zoom and pan. At double zoom, subtract the viewport offset before dividing by two.
+
+```ts
+import type { Point } from "@takazudo/zudo-pgen-paper";
+
+const local = (screen: Point): Point => ({
+  x: (screen.x - 10) / 2,
+  y: (screen.y - 20) / 2,
+});
+const p = local({ x: 19, y: 16 });
+if (p.x !== 4.5 || p.y !== -2) throw Error("Unexpected position");
+```

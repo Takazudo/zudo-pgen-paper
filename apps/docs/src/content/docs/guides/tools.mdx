@@ -1,0 +1,39 @@
+---
+title: "Writing Tools"
+description: "Type a trusted synchronous callback."
+sidebar_position: 8
+---
+
+Extend DrawingInput with gesture data. The host supplies a positive width and height, seed and palette. Here a small test double records the two endpoints. This checks the callback independently of the forthcoming execution host.
+
+```ts
+import type {
+  Draw,
+  DrawingApi,
+  DrawingInput,
+  Point,
+} from "@takazudo/zudo-pgen-paper";
+
+type Drag = DrawingInput & { start: Point; end: Point };
+const draw = ((paper: Pick<DrawingApi, "line">, input: Drag) => {
+  paper.line(input.start, input.end);
+}) satisfies Draw<Drag>;
+
+const points: Point[] = [];
+draw(
+  {
+    line(a, b) {
+      points.push(a, b);
+    },
+  },
+  {
+    width: 100,
+    height: 60,
+    seed: 4,
+    palette: ["#336699", "#FFBC48"],
+    start: { x: 2, y: 6 },
+    end: { x: 80, y: 40 },
+  },
+);
+if (points[1]?.x !== 80) throw Error("Missing endpoint");
+```

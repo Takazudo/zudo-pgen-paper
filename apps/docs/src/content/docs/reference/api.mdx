@@ -1,0 +1,34 @@
+---
+title: "API Reference"
+description: "Public values and types in the v1 entry point."
+sidebar_position: 1
+---
+
+Import from `@takazudo/zudo-pgen-paper`. The following functions are synchronous.
+
+## Drawing
+
+- `DRAWING_VERSION` is 1. A `Drawing` holds version and readonly commands.
+- `createDrawing(commands, limits?)` takes readonly DrawingCommand data and returns a new Drawing.
+- `parseDrawing(value, limits?)` takes decoded plain JSON and returns a new Drawing. Both functions discard extra fields and normalize negative zero. Avoid getters and proxies.
+- `DrawingLimits` requires maxCommands and maxVertices, both nonnegative safe integers. Count anchors across all paths. Omit limits only for trusted data.
+
+## Commands
+
+`DrawingCommand` combines `RectCommand` (box, optional radius), `EllipseCommand` (box) and `PathCommand` (points, closed). Each has a type tag and a `Style` with ink, stroke and fill. Ink is a `Color`. Fill also accepts null.
+
+`Point` has x and y. `Box` adds width and height. `PathPoint` adds optional inDx, inDy, outDx and outDy. All numbers must be finite.
+
+## Tool interfaces
+
+`Draw<Input>` receives a `DrawingApi` and a `DrawingInput` and returns void. These interfaces describe the host contract.
+
+- rect(box, options?) and ellipse(box, options?) accept partial styles. Only rect accepts radius.
+- line(from, to, options?) and path(points, options?) accept partial styles. Only path accepts closed. Defaults are open, first palette color, stroke 5 and null fill.
+- mix(from, to, t) and random() return numbers. color(t) returns a Color.
+
+`GuestRequest` carries id, source, input and `ExecutionLimits`. These extend drawing limits with maxSourceBytes, maxInputBytes, maxOutputBytes, maxMemoryBytes and timeoutMs. Narrow `GuestResponse` by ok to read drawing or error.
+
+## Errors
+
+`PaperError.toJSON()` returns a `PaperFailure` with code and message. Branch on `PaperErrorCode`. INVALID_INPUT covers malformed envelopes and limits. UNSUPPORTED_VERSION signals a different positive version. INVALID_COMMAND and LIMIT_EXCEEDED identify bad marks and excessive counts. The guest protocol adds TIMEOUT, CANCELLED and EXECUTION_FAILED.

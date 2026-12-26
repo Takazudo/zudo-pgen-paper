@@ -1,0 +1,20 @@
+---
+title: "Geometry"
+description: "Find a center without losing fractional units."
+sidebar_position: 4
+---
+
+For a Box, add half the width to x and half the height to y. This helper is local to the example. Check the result because adding two finite numbers can still overflow. Round only at the display boundary.
+
+```ts
+import type { Box, Point } from "@takazudo/zudo-pgen-paper";
+
+function center(b: Box): Point {
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw Error("Overflow");
+  return { x, y };
+}
+if (center({ x: -2, y: 0, width: 5, height: 6 }).x !== 0.5)
+  throw Error("Rounding");
+```

@@ -1,0 +1,34 @@
+---
+title: "API リファレンス"
+description: "v1 のエントリーポイントから公開する値と型です。"
+sidebar_position: 1
+---
+
+`@takazudo/zudo-pgen-paper` から読み込みます。次の関数は同期的に動作します。
+
+## 描画データ
+
+- `DRAWING_VERSION` は 1 です。`Drawing` は version と読み取り専用の commands を持ちます。
+- `createDrawing(commands, limits?)` は読み取り専用の DrawingCommand 配列から新しい Drawing を返します。
+- `parseDrawing(value, limits?)` はデコード済みのプレーンな JSON から新しい Drawing を返します。両関数とも余分なフィールドを除き、負のゼロを正規化します。ゲッターやプロキシは渡さないでください。
+- `DrawingLimits` には 0 以上の安全な整数で maxCommands と maxVertices を指定します。アンカーは全パスの合計です。省略は信頼できるデータに限ります。
+
+## コマンド
+
+`DrawingCommand` は `RectCommand`（box と任意の radius）、`EllipseCommand`（box）、`PathCommand`（points と closed）のいずれかです。各コマンドに type と `Style` の ink、stroke、fill が必要です。ink は `Color`、fill は null も受け付けます。
+
+`Point` は x と y、`Box` はさらに width と height を持ちます。`PathPoint` には inDx、inDy、outDx、outDy を追加できます。数値はすべて有限値です。
+
+## ツールの型
+
+`Draw<Input>` は `DrawingApi` と `DrawingInput` を受け取り、戻り値は void です。以下はホストとの契約です。
+
+- rect(box, options?) と ellipse(box, options?) にはスタイルの一部を渡せます。radius は rect 専用です。
+- line(from, to, options?) と path(points, options?) も同様です。closed は path 専用です。既定では開いたパス、パレットの先頭色、線幅 5、塗りなしです。
+- mix(from, to, t) と random() は数値、color(t) は Color を返します。
+
+`GuestRequest` には id、source、input、`ExecutionLimits` を指定します。描画制限に maxSourceBytes、maxInputBytes、maxOutputBytes、maxMemoryBytes、timeoutMs が加わります。`GuestResponse` の ok で分岐し、drawing または error を読みます。
+
+## エラー
+
+`PaperError.toJSON()` は code と message を含む `PaperFailure` を返します。`PaperErrorCode` で分岐します。形式や制限値の不備は INVALID_INPUT、未対応の正のバージョンは UNSUPPORTED_VERSION、図形の不備は INVALID_COMMAND、上限超過は LIMIT_EXCEEDED です。ゲスト用には TIMEOUT、CANCELLED、EXECUTION_FAILED もあります。
