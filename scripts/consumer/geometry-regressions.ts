@@ -85,6 +85,33 @@ if (
 )
   throw new Error("Exact cancellation moved a rectangle edge");
 
+const left = point(-1e16, 1),
+  narrow = { x: 0, y: 0, width: 1, height: 4 };
+for (const reversed of [false, true]) {
+  const line = reversed ? open(a, left) : open(left, a);
+  const whole = clipPath(line, narrow);
+  const wide = clipPath(line, large);
+  const split = clipPath(line, narrow, [{ ...narrow, x: 0.25, width: 0.5 }]);
+  const matches = (pieces: readonly Contour[], xs: number[]) => {
+    if (reversed) xs.reverse();
+    return (
+      pieces.length * 2 === xs.length &&
+      pieces.every(
+        (piece, i) =>
+          !piece.closed &&
+          piece.points.length === 2 &&
+          piece.points.every((p, j) => p.x === xs[2 * i + j] && p.y === 1),
+      )
+    );
+  };
+  if (
+    !matches(whole, [0, 1]) ||
+    !matches(wide, [-1e16, 0]) ||
+    !matches(split, [0, 0.25, 0.75, 1])
+  )
+    throw new Error("Clipping lost a boundary at the end of a long segment");
+}
+
 const zigzag = Array.from({ length: 2002 }, (_, i) => point(i % 2, 0));
 const frame = { x: 0, y: 0, width: 1, height: 1 };
 const exclusions = Array(1000).fill({ ...frame, x: 2 });

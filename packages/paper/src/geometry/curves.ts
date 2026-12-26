@@ -16,7 +16,7 @@ export type Cubic = readonly [Point, Point, Point, Point];
 // those units for exact orientation when ordinary products cancel.
 const binary64 = new Float64Array(1);
 const bits = new BigUint64Array(binary64.buffer);
-function units(value: number): bigint {
+export function units(value: number): bigint {
   binary64[0] = Math.abs(value);
   const raw = bits[0]!;
   const exponent = raw >> 52n;

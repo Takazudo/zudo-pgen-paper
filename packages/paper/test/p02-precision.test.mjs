@@ -263,3 +263,109 @@ test("short diagonals across long chords have exactly one contact", () => {
     }
   }
 });
+
+function clipBothWays(from, to, frame, cuts, expected) {
+  const fragments = (pairs) =>
+    pairs.map((points) => ({ points, closed: false }));
+  assert.deepEqual(clipPath(open(from, to), frame, cuts), fragments(expected));
+  assert.deepEqual(
+    clipPath(open(to, from), frame, cuts),
+    fragments(expected.toReversed().map((pair) => pair.toReversed())),
+  );
+}
+
+test("clipping recovers a narrow span and the exact endpoint of a wide frame", () => {
+  const narrow = { x: 0, y: 0, width: 1, height: 4 };
+  const at = (x) => p(x, 1);
+  assert.deepEqual(segmentInterval(at(-1e16), at(1), narrow), [1 - 1e-16, 1]);
+  for (const far of [2 ** 52, 2 ** 53, 1e16, 2 ** 54, 2 ** 100, 2 ** 960]) {
+    const a = at(-far),
+      b = at(1);
+    const large = { ...narrow, x: -far, width: far };
+    clipBothWays(a, b, narrow, [], [[at(0), b]]);
+    clipBothWays(a, b, large, [], [[a, at(0)]]);
+    clipBothWays(
+      a,
+      b,
+      narrow,
+      [{ ...narrow, x: 0.25, width: 0.5 }],
+      [
+        [at(0), at(0.25)],
+        [at(0.75), b],
+      ],
+    );
+    clipBothWays(
+      a,
+      b,
+      large,
+      [{ ...narrow, x: -0.5, width: 0.25 }],
+      [
+        [a, at(-0.5)],
+        [at(-0.25), at(0)],
+      ],
+    );
+    assert.equal(segmentInterval(a, at(-1), narrow), null);
+    assert.equal(segmentInterval(at(-1), a, narrow), null);
+  }
+});
+
+test("clipping orders overlapping cuts on both axes even when all parameters round to one half", () => {
+  for (const unit of [
+    Number.MIN_VALUE,
+    2 ** -960,
+    2 ** -100,
+    1,
+    2 ** 200,
+    2 ** 800,
+  ]) {
+    const far = 2 ** 960;
+    for (const slope of [-2, 2]) {
+      const at = (x) => p(x, slope * x);
+      const frame = {
+        x: 0,
+        y: slope > 0 ? 0 : -16 * unit,
+        width: 8 * unit,
+        height: 16 * unit,
+      };
+      const corner = {
+        ...frame,
+        width: unit,
+        y: (slope > 0 ? 4 : -8) * unit,
+        height: 4 * unit,
+      };
+      assert.equal(segmentInterval(at(-far), at(far), corner), null);
+      clipBothWays(at(-far), at(far), corner, [], []);
+      const xCut = { ...frame, x: 2 * unit, width: 2 * unit };
+      const yCut = {
+        ...frame,
+        y: (slope > 0 ? 6 : -12) * unit,
+        height: 6 * unit,
+      };
+      const expected = [
+        [at(0), at(2 * unit)],
+        [at(6 * unit), at(8 * unit)],
+      ];
+      for (const cuts of [
+        [xCut, yCut],
+        [yCut, xCut],
+      ]) {
+        clipBothWays(at(-far), at(far), frame, cuts, expected);
+      }
+    }
+  }
+});
+
+test("adjacent clipped segments only join across a retained vertex", () => {
+  const frame = { x: 0, y: 0, width: 1, height: 4 };
+  const a = p(-1e18, 1),
+    b = p(1, 1),
+    c = p(1, 3),
+    d = p(-1e18, 3);
+  assert.deepEqual(clipPath(open(a, b, c, d), frame), [
+    { points: [p(0, 1), b, c, p(0, 3)], closed: false },
+  ]);
+  assert.deepEqual(clipPath(open(b, a, d, c), frame), [
+    { points: [b, p(0, 1)], closed: false },
+    { points: [p(0, 3), c], closed: false },
+  ]);
+});
