@@ -209,6 +209,19 @@ test("budgets apply at emission including generated anchors, without hidden caps
   assert.equal(large.commands.length, 2100);
 });
 
+test("budgets are copied and checked before mapping transformed or straight points", () => {
+  const limits = { maxVertices: 2, maxCommands: 2 };
+  const { api: p, finish } = createDrawingBuilder(input, limits);
+  limits.maxVertices = 30;
+  p.transform([1, 0, 0, 1, 4, 5]);
+  for (const draw of [p.polyline, p.path]) {
+    assert.throws(() => draw([null, a, b]), code("LIMIT_EXCEEDED"));
+    assert.throws(() => draw([null, b]), code("INVALID_COMMAND"));
+  }
+  p.path([a, b]);
+  assert.equal(finish().commands.length, 1);
+});
+
 test("malformed input, paint and callback results fail closed", () => {
   for (const invalid of [
     { width: 0 },
@@ -250,7 +263,10 @@ test("malformed input, paint and callback results fail closed", () => {
   ])
     assert.throws(() => buildDrawing(draw, input), code("INVALID_INPUT"));
   assert.throws(
-    () => buildDrawing(async () => {}, input),
+    () =>
+      buildDrawing(async () => {
+        throw new Error("Unexpected async rejection");
+      }, input),
     code("EXECUTION_FAILED"),
   );
   assert.throws(() => p.group(async () => {}), code("EXECUTION_FAILED"));
