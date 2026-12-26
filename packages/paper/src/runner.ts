@@ -24,9 +24,18 @@ export function runTrusted<Input extends DrawingInput>(
   const builder = createBuilder(input, TRUSTED_LIMITS);
   const result: unknown = draw(builder.api, input);
   if (result !== undefined) {
-    // Draw's void type also accepts thenables. Assimilate the result into
-    // a fresh promise so we never call a callback-supplied catch method.
-    void new Promise<unknown>((resolve) => resolve(result)).catch(() => {});
+    // Observe native promises directly, even across realms or when the
+    // callback has shadowed the promise's own then or catch.
+    const ignoreRejection = () => {};
+    try {
+      void Promise.prototype.then.call(result, undefined, ignoreRejection);
+    } catch {
+      // The intrinsic rejects non-promise receivers. A fresh promise
+      // assimilates structural thenables and captures throwing then getters.
+      void new Promise<unknown>((resolve) => resolve(result)).catch(
+        ignoreRejection,
+      );
+    }
     throw new PaperError(
       "EXECUTION_FAILED",
       "Expected a synchronous draw function returning void",

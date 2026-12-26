@@ -163,27 +163,38 @@ test("trusted draws returning promises or thenables fail without unhandled rejec
         import * as paper from "@takazudo/zudo-pgen-paper";
         const builder = paper.createDrawingBuilder ?? (() => ({ api: {} }));
         const input = {width: 2, height: 2, seed: 0, palette: ["#000000", "#ffffff"]};
-        for (const draw of [
-          async () => { throw Error("immediate"); },
-          async () => { await Promise.resolve(); throw Error("deferred"); },
-          () => {
-            const p = Promise.reject(Error("wrapped"));
-            return { then: p.then.bind(p) };
-          },
-          () => {
-            const p = Promise.reject(Error("shadowed catch"));
-            p.catch = () => { throw Error("unexpected call"); };
-            return p;
-          },
-          () => ({ get then() { throw Error("throwing getter"); } }),
-          () => ({ then() { throw Error("throwing then"); } }),
-        ]) {
+        const immediate = async () => { throw Error("immediate"); };
+        const deferred = async () => {
+          await new Promise(resolve => setImmediate(resolve));
+          throw Error("deferred");
+        };
+        let accessed = false;
+        function hostile() {
+          accessed = true;
+          throw Error("unexpected own method or getter");
+        }
+        function check(draw) {
           assert.throws(
             () => paper.runTrusted(draw, input, builder),
             (e) => e instanceof paper.PaperError && e.code === "EXECUTION_FAILED",
           );
         }
-        setImmediate(() => console.log("alive"));
+        for (const reject of [immediate, deferred]) {
+          check(reject);
+          check(() => {
+            const p = reject();
+            return { then: p.then.bind(p) };
+          });
+          check(() => Object.defineProperty(reject(), "catch", { value: hostile }));
+          check(() => Object.defineProperty(reject(), "then", { value: hostile }));
+          check(() => Object.defineProperty(reject(), "then", { get: hostile }));
+        }
+        check(() => ({ get then() { throw Error("throwing getter"); } }));
+        check(() => ({ then() { throw Error("throwing then"); } }));
+        setImmediate(() => {
+          assert.equal(accessed, false);
+          console.log("alive");
+        });
       `,
     },
   );
