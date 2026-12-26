@@ -1,3 +1,4 @@
+import "./p03.js";
 import {
   DRAWING_VERSION,
   PaperError,

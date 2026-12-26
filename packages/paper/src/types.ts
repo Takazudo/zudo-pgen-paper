@@ -1,3 +1,5 @@
+import type { Matrix } from "./geometry.js";
+
 /** Units in the drawing plane. Positive x points right and positive y down. */
 export interface Point {
   readonly x: number;
@@ -24,6 +26,10 @@ export interface Style {
   readonly ink: Color;
   readonly stroke: number;
   readonly fill: Color | null;
+  /** Alpha for each paint operation, from zero to one. */
+  readonly opacity?: number;
+  readonly lineJoin?: "round" | "bevel" | "miter";
+  readonly lineCap?: "round" | "butt" | "square";
 }
 
 export interface RectCommand extends Style {
@@ -59,13 +65,34 @@ export interface DrawingLimits {
 
 /** Capabilities implemented by trusted drawing tools and inside an isolated guest. */
 export interface DrawingApi {
+  readonly palette: DrawingInput["palette"];
   rect(box: Box, options?: Partial<Style> & { readonly radius?: number }): void;
   ellipse(box: Box, options?: Partial<Style>): void;
+  circle(center: Point, radius: number, options?: Partial<Style>): void;
   line(from: Point, to: Point, options?: Partial<Style>): void;
+  polyline(
+    points: readonly Point[],
+    options?: Partial<Style> & { readonly closed?: boolean },
+  ): void;
   path(
     points: readonly PathPoint[],
     options?: Partial<Style> & { readonly closed?: boolean },
   ): void;
+  /** Absolute cubic control points. Use path for relative handles. */
+  bezier(
+    from: Point,
+    control1: Point,
+    control2: Point,
+    to: Point,
+    options?: Partial<Style>,
+  ): void;
+  /** Scope style and transform, keeping the emitted commands in paint order. */
+  group(callback: (api: DrawingApi) => void): void;
+  style(options: Partial<Style>): void;
+  save(): void;
+  restore(): void;
+  /** Post-multiply the geometry transform. Stroke width stays in drawing units. */
+  transform(matrix: Matrix): void;
   mix(from: number, to: number, t: number): number;
   color(t: number): Color;
   random(): number;
