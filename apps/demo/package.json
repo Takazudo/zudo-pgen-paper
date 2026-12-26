@@ -1,0 +1,17 @@
+{
+  "name": "zudo-pgen-paper-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "zfb build --strict-broken",
+    "dev": "zfb dev --host 127.0.0.1",
+    "preview": "zfb preview",
+    "predev": "node ../prepare.mjs",
+    "prebuild": "node ../prepare.mjs"
+  },
+  "dependencies": {
+    "@takazudo/zfb": "10.2.0",
+    "@takazudo/zfb-runtime": "10.2.0",
+    "@takazudo/zudo-pgen-paper": "0.1.0"
+  }
+}
