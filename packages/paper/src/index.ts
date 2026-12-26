@@ -23,3 +23,5 @@ export type {
   GuestRequest,
   GuestResponse,
 } from "./execution.js";
+export * from "./geometry.js";
+export { createRandom, createPaperRandom } from "./random.js";

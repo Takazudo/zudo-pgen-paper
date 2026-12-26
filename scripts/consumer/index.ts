@@ -12,6 +12,7 @@ import {
   type GuestRequest,
   type GuestResponse,
 } from "@takazudo/zudo-pgen-paper";
+import "./geometry.js";
 
 const box: Box = { x: 1, y: 2, width: 3, height: 4 };
 const command: DrawingCommand = {
