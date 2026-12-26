@@ -28,20 +28,51 @@ function finite(value: unknown, field: string): number {
   return value === 0 ? 0 : value;
 }
 
-function color(value: unknown, field: string): Color {
-  if (typeof value !== "string" || !/^#[0-9a-f]{6}$/i.test(value))
-    invalid(field);
-  return value as Color;
+export function isColor(value: unknown): value is Color {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 }
 
-function readStyle(data: Record<string, unknown>, field: string): Style {
+function color(value: unknown, field: string): Color {
+  if (!isColor(value)) invalid(field);
+  return value;
+}
+
+export function readStyle(data: Record<string, unknown>, field: string): Style {
   const stroke = finite(data.stroke, field + ".stroke");
   const fill = data.fill === null ? null : color(data.fill, field + ".fill");
   if (stroke < 0 || (stroke === 0 && fill === null)) invalid(field + ".stroke");
-  return { ink: color(data.ink, field + ".ink"), stroke, fill };
+  const opacity =
+    data.opacity === undefined
+      ? undefined
+      : finite(data.opacity, field + ".opacity");
+  if (opacity !== undefined && (opacity < 0 || opacity > 1))
+    invalid(field + ".opacity");
+  const { lineJoin, lineCap } = data;
+  if (
+    lineJoin !== undefined &&
+    lineJoin !== "round" &&
+    lineJoin !== "bevel" &&
+    lineJoin !== "miter"
+  )
+    invalid(field + ".lineJoin");
+  if (
+    lineCap !== undefined &&
+    lineCap !== "round" &&
+    lineCap !== "butt" &&
+    lineCap !== "square"
+  )
+    invalid(field + ".lineCap");
+  return {
+    ink: color(data.ink, field + ".ink"),
+    stroke,
+    fill,
+    ...(opacity === undefined ? {} : { opacity }),
+    ...(lineJoin === undefined ? {} : { lineJoin }),
+    ...(lineCap === undefined ? {} : { lineCap }),
+  };
 }
 
-function readBox(value: unknown, field: string): Box {
+export function readBox(value: unknown, field: string): Box {
   const box = object(value, field);
   const width = finite(box.width, field + ".width");
   const height = finite(box.height, field + ".height");
