@@ -6,3 +6,12 @@ export type {
   GuestRequest,
   GuestResponse,
 } from "./execution.js";
+export { GUEST_LIMITS, type GuestInput } from "./guest-data.js";
+export type { BuilderFactory } from "./guest-output.js";
+export {
+  createGuestRunner,
+  runTrusted,
+  TRUSTED_LIMITS,
+  type GuestRunner,
+  type GuestWorker,
+} from "./runner.js";
