@@ -217,9 +217,14 @@ function fixture() {
     runs.push(run);
     info[path] = { total_count: 1, workflow_runs: [run] };
     if (id === 30) continue;
-    const steps = ["Workspace checks", "Release tests", "Verify candidate"].map(
-      (name) => ({ name, conclusion: "success" }),
-    );
+    const steps = [
+      "Workspace checks",
+      "Release tests",
+      "Verify candidate",
+      "Agent workflow contracts",
+      "Guard release routing",
+    ].map((name) => ({ name, conclusion: "success" }));
+    if (type === "push") steps.at(-1).conclusion = "skipped";
     const job = {
       id: id + 100,
       status: "completed",
@@ -563,3 +568,15 @@ test("workflow limits the automatic path to main receipt changes and keeps dispa
     /run-name: Paper .*pull_request.number.*pull_request.head.sha/,
   );
 });
+
+for (const [index, event, step] of [
+  [0, "PR", "Agent workflow contracts"],
+  [0, "PR", "Guard release routing"],
+  [1, "push", "Agent workflow contracts"],
+]) {
+  test(event + " admission rejects skipped " + step, async () => {
+    const f = fixture();
+    f.jobs[index].steps.find((s) => s.name === step).conclusion = "skipped";
+    await assert.rejects(f.qualify(), /must execute/);
+  });
+}

@@ -2,6 +2,7 @@ name: Pull request checks
 run-name: Paper ${{ github.event.pull_request.number || 'main' }} ${{ github.event.pull_request.head.sha || github.sha }}
 
 on:
+  # Keep every supported base, including develop and main.
   pull_request:
   push:
     branches: [main]
@@ -17,7 +18,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 3
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -28,6 +29,20 @@ jobs:
         run: npm run check
       - name: Release tests
         run: node --test scripts/release/*.test.mjs
+      - name: Agent workflow contracts
+        run: |
+          node scripts/agent-workflows/check.mjs
+          node --test scripts/agent-workflows/contract.test.mjs
+      - name: Guard release routing
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_HEAD_REF" == release/* ]]; then
+            test "$GITHUB_BASE_REF" = main
+          elif [[ "$GITHUB_BASE_REF" == main ]]; then
+            git diff --exit-code "$BASE"...HEAD -- release-candidate.json
+          fi
       - name: Identify release merge
         id: merge
         if: github.event_name == 'push' && hashFiles('release-candidate.json') != ''
