@@ -1,6 +1,6 @@
 # Release Paper
 
-Only `packages/paper` publishes, as the public ESM package `@takazudo/zudo-pgen-paper`. The root and both apps stay private. Stable releases use `latest` and `vX.Y.Z`. Start the shared Codex and Claude skill `l-make-release` on main. A normal merge of a qualified release PR starts automatic publication. Code-only pushes, tags and site changes leave publication on hold. No ordinary release needs manual stage dispatches, variable changes or repeated owner confirmation. Sites have separate authorization.
+Only `packages/paper` publishes, as the public ESM package `@takazudo/zudo-pgen-paper`. The root and both apps stay private. Stable releases use `latest` and `vX.Y.Z`. Start [l-release](.agents/skills/l-release/SKILL.md) (legacy `l-make-release`) and complete its frozen integration before candidate preparation. After the develop cutover always select main explicitly for exceptional dispatches and Workers. Keep the default branch workflow definitions synchronized via reviewed PRs. A normal merge of a qualified release PR starts automatic publication. Code-only pushes, tags and site changes leave publication on hold. No ordinary release needs manual stage dispatches, variable changes or repeated owner confirmation. Sites have separate authorization.
 
 ## Owner setup
 
