@@ -1,0 +1,15 @@
+---
+title: Playground
+description: Edit JavaScript, inspect drawing commands and export your work as PNG or SVG.
+reserve_toc_space: false
+sidebar_position: 1
+hide_sidebar: true
+---
+
+Choose a sample and press **Run**. Change the center, count or seed, then run the same code again. Your code runs in an isolated worker in this browser.
+
+<PaperPlayground lang="en" />
+
+The X and Y controls set `g.box.x` and `g.box.y`. Each sample uses them as its center. The preview shows a white backdrop. Unpainted areas stay transparent in both downloads.
+
+Each run starts fresh. Keep the source within 12,000 UTF-8 bytes and the output within 192 commands and 4,000 path anchors. If the script exceeds 80 ms in QuickJS, reduce the work and run again.

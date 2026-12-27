@@ -1,0 +1,22 @@
+---
+title: "最初の図形"
+description: "金色の円に濃紺の輪郭を付けます。"
+sidebar_position: 3
+---
+
+正方形に内接する楕円は円になります。中心は (20, 20)、半径は 16 です。実行するとコマンドの個数を確認できます。デバッガーで badge のバージョンと配色を確認しましょう。
+
+```ts
+import { createDrawing } from "@takazudo/zudo-pgen-paper";
+
+const badge = createDrawing([
+  {
+    type: "ellipse",
+    box: { x: 4, y: 4, width: 32, height: 32 },
+    ink: "#143452",
+    stroke: 2,
+    fill: "#FFBC48",
+  },
+]);
+if (badge.commands.length !== 1) throw Error("Expected one mark");
+```

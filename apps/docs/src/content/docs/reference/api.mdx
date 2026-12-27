@@ -1,0 +1,64 @@
+---
+title: "API Reference"
+description: "Public values and types in the v1 entry point."
+sidebar_position: 1
+---
+
+Import from `@takazudo/zudo-pgen-paper`. The root loads without a DOM. Guest execution is asynchronous.
+
+## Drawing
+
+- `DRAWING_VERSION` is 1. A `Drawing` holds version and readonly commands.
+- `createDrawing(commands, limits?)` takes readonly DrawingCommand data and returns a new Drawing.
+- `parseDrawing(value, limits?)` takes decoded plain JSON and returns a new Drawing. Both functions discard extra fields and normalize negative zero. Avoid getters and proxies.
+- `DrawingLimits` requires maxCommands and maxVertices, both nonnegative safe integers. Count anchors across all paths. Omit limits only for trusted data.
+
+## Commands
+
+`DrawingCommand` combines `RectCommand` (box, optional radius), `EllipseCommand` (box) and `PathCommand` (points, closed). Each has a type tag and a `Style` with ink, stroke and fill. Ink is a `Color`. Fill also accepts null.
+
+`Point` has x and y. `Box` adds width and height. `PathPoint` adds optional inDx, inDy, outDx and outDy. All numbers must be finite.
+
+A path needs at least two anchors, even when closed. Stroke width and rectangle radius must be nonnegative. A zero-width stroke requires a non-null fill.
+
+Optional style fields are opacity (0–1), lineJoin (round, bevel or miter) and lineCap (round, butt or square). Rendering defaults to full opacity, round caps and round joins for paths. Shapes use miter joins by default.
+
+## Geometry and transforms
+
+- `finite` validates numbers. `point`, `add`, `subtract`, `distance`, `normalize` and `polar` work with points and vectors. `mix` and `mixPoint` interpolate scalars and points.
+- `translate`, `rotate` and `scale` produce six-element matrices. `multiply(left, right)` applies right first. Use `inverse`, `localToCanvas` and `canvasToLocal` to map positions. `transformVector` omits translation. `transformPathPoint` also transforms relative handles.
+- `cubicControls(a, b)` gives absolute controls. `cubicAt(curve, t)` evaluates a four-point cubic at t from 0 to 1.
+- `pathBounds` accounts for curve extrema. `controlBounds` includes handles. `commandBounds` optionally includes stroke. Use `expandBounds` and `boundsOverlap` for broad overlap checks.
+
+## Path queries
+
+A Contour has points and a closed flag. Geometry allows zero-size bounds. Rectangle and ellipse commands require positive dimensions.
+
+- `flattenPath`, `pathLength`, `resamplePath` and `nearestPoint` approximate paths. Reuse `measurePath(path)` for length, at(offset) and nearest(query). The default tolerance is 0.01 drawing units.
+- `segmentInterval` returns the parameter interval inside a box or null. `clipPath` returns pieces inside a frame after exclusions. `offsetPath` shifts a flattened contour.
+- `segmentIntersections` and `pathIntersections` return points. `containsPoint` defaults to even-odd fill. `pathsCollide` accepts an optional clearance.
+
+## Building a drawing
+
+`buildDrawing(draw, input, limits?)` runs a trusted synchronous callback returning undefined. For incremental use call `createDrawingBuilder(input, limits?)`, draw through api and read finish(). DrawingInput requires positive dimensions, an unsigned 32-bit seed and at least two palette colors.
+
+- `rect`, `ellipse` and `circle` accept partial styles. Rect takes an optional corner radius. Circle takes a center and radius.
+- `line`, `polyline`, `path` and `bezier` produce paths. Polyline and path accept closed. Bezier takes two absolute controls between its endpoints.
+- `style` updates paint. Defaults are first palette color, stroke 5 and null fill. Pair `save` with `restore`. `transform` post-multiplies the geometry matrix and preserves stroke width. `group` scopes state and discards its commands on callback failure.
+- `palette` exposes the colors. `color(t)` interpolates between entries with t clamped to 0–1. `mix` interpolates numbers. `random()` draws from the Paper stream. `createRandom(seed)` preserves zero while `createPaperRandom(seed)` maps zero to 31.
+
+## Rendering and interchange
+
+- `renderCanvas(context, drawing)` paints into a supplied 2D context.
+- `toSvg(drawing, options)` returns SVG text with positive width and height and an optional title.
+- `toPgen(drawing, options)` takes an id and name. It returns null for no marks, one layer for a single mark or an ordered group for multiple marks.
+
+## Execution
+
+`runTrusted(draw, input, createDrawingBuilder)` enforces TRUSTED_LIMITS on output. For external source use `createGuestRunner(createDrawingBuilder, createWorker)`. Call run(request) and await the result. Use cancel(id) to stop the active request. Import startGuestWorker from `@takazudo/zudo-pgen-paper/worker` only in the dedicated worker. See [Script Execution and Safety](/docs/guides/safety/) for GUEST_LIMITS and worker setup.
+
+`GuestRequest` carries id, source, input and `ExecutionLimits`. These extend drawing limits with maxSourceBytes, maxInputBytes, maxOutputBytes, maxMemoryBytes and timeoutMs. Narrow `GuestResponse` by ok to read drawing or error.
+
+## Errors
+
+`PaperError.toJSON()` returns a `PaperFailure` with code and message. Branch on `PaperErrorCode`. INVALID_INPUT covers malformed envelopes and limits. A version must be a positive safe integer. Fractional versions and unsafe integers give INVALID_INPUT. Only a positive safe integer other than 1 gives UNSUPPORTED_VERSION. INVALID_COMMAND and LIMIT_EXCEEDED identify bad marks and excessive counts. The guest protocol adds TIMEOUT, CANCELLED and EXECUTION_FAILED.

@@ -1,8 +1,11 @@
+import "./p03.js";
 import {
   DRAWING_VERSION,
   PaperError,
   createDrawing,
+  createDrawingBuilder,
   parseDrawing,
+  runTrusted,
   type Box,
   type Draw,
   type DrawingInput,
@@ -11,6 +14,8 @@ import {
   type GuestRequest,
   type GuestResponse,
 } from "@takazudo/zudo-pgen-paper";
+import "./geometry.js";
+import "./p04.js";
 
 const box: Box = { x: 1, y: 2, width: 3, height: 4 };
 const command: DrawingCommand = {
@@ -34,6 +39,20 @@ const draw: Draw<Input> = (p, g) => {
   p.path([g.box, { x: 2, y: 1, inDx: 1 }], { closed: false });
   p.line(g.box, { x: p.mix(0, g.width, 0.5), y: 0 });
 };
+
+const input: Input = {
+  box,
+  width: 100,
+  height: 100,
+  palette: ["#002233", "#ffffff"],
+  seed: 42,
+};
+const trusted = runTrusted(draw, input, createDrawingBuilder);
+if (
+  trusted.commands.map((mark) => mark.type).join(",") !==
+  "rect,ellipse,path,path"
+)
+  throw new Error("Unexpected trusted drawing");
 
 function cancelled(request: GuestRequest<Input>): GuestResponse {
   return {
