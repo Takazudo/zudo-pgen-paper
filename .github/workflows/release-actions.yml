@@ -65,6 +65,8 @@ jobs:
       - run: echo 'Cancellation requested. Confirm earlier jobs have stopped and check for side effects.'
 
   admit:
+    outputs:
+      admission: ${{ steps.evidence.outputs.admission }}
     if: github.repository == 'Takazudo/zudo-pgen-paper' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'push' || inputs.stage == 'verify' || inputs.stage == 'recover')
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -92,6 +94,7 @@ jobs:
       - run: node --test scripts/release/*.test.mjs
       - run: node scripts/test-pack.mjs "$RUNNER_TEMP/paper.tgz"
       - name: Verify both CI runs, reviewed tree, tarball, tag and registry
+        id: evidence
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -127,13 +130,14 @@ jobs:
       - name: Recheck admission, create tag and draft, reserve once
         id: reserve
         env:
+          ADMITTED: ${{ needs.admit.outputs.admission }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/release.mjs reserve
 
   # Contents read cannot list private drafts. Only this sibling can see
   # them during the OIDC job. It waits for the exact upload step to start.
   draft-witness:
-    needs: release
+    needs: [admit, release]
     env:
       RELEASE_ID: ${{ needs.release.outputs.release_id }}
     if: github.event_name == 'push'
@@ -142,6 +146,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -157,6 +162,7 @@ jobs:
         run: node scripts/release/release.mjs synchronize
       - name: Verify live draft
         env:
+          ADMITTED: ${{ needs.admit.outputs.admission }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/release.mjs witness
 

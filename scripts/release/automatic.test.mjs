@@ -11,6 +11,12 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import test from "node:test";
 import { automatic, checkDelta } from "./automatic.mjs";
+import {
+  digest,
+  receipt,
+  liveReceipt,
+  matchAdmission,
+} from "./qualification.mjs";
 import { apps, packageName, repository } from "./package.mjs";
 
 const base = "a".repeat(40),
@@ -103,20 +109,54 @@ function fixture() {
     created: false,
     deleted: false,
   };
-  const user = { login: "reviewer", id: 2, type: "User" };
-  const time = "2026-01-01T01:00:00Z";
-  const review = {
-    id: 40,
-    user,
-    submitted_at: time,
-    state: "APPROVED",
-    commit_id: head,
+  const time = "2026-01-01T01:00:00Z",
+    created = "2026-01-01T01:01:00Z";
+  const body = receipt(
+    c,
+    4,
+    head,
+    head,
+    { run: 10, attempt: 1, job: 110 },
+    "d".repeat(64),
+  );
+  const comment = {
+    fullDatabaseId: "8114787878",
+    author: { login: owner.login, databaseId: owner.id },
+    authorAssociation: "OWNER",
+    url: "https://github.com/" + repository + "/pull/4#issuecomment-8114787878",
+    body,
+    createdAt: created,
+    updatedAt: created,
+    lastEditedAt: null,
+    isMinimized: false,
+  };
+  const page = {
+    totalCount: 1,
+    pageInfo: { hasNextPage: false },
+    nodes: [comment],
+  };
+  const latestReviews = {
+    totalCount: 0,
+    pageInfo: { hasNextPage: false },
+    nodes: [],
+  };
+  const list = async (n) => {
+    assert.equal(n, 4);
+    return { comments: page, latestReviews };
+  };
+  const direct = {
+    id: Number(comment.fullDatabaseId),
+    user: owner,
+    created_at: created,
+    updated_at: created,
+    html_url: comment.url,
+    body,
   };
   const pr = {
     number: 4,
     head: { ref: "release/" + c.version, sha: head, repo },
     base: { ref: "main", sha: base, repo },
-    user: { id: 3 },
+    user: owner,
     merged_by: owner,
     merged: true,
     merged_at: "2026-01-01T01:05:00Z",
@@ -127,11 +167,7 @@ function fixture() {
     "branches/main": { name: "main", protected: true, commit: { sha } },
     ["commits/" + sha + "/pulls?per_page=100"]: [pr],
     "pulls/4": pr,
-    "pulls/4/reviews?per_page=100": [review],
-    "collaborators/reviewer/permission": {
-      user: { ...user },
-      permission: "write",
-    },
+    ["issues/comments/" + comment.fullDatabaseId]: direct,
     ["git/commits/" + head]: {
       sha: head,
       parents: [{ sha: base }],
@@ -139,6 +175,10 @@ function fixture() {
     },
     ["git/commits/" + sha]: {
       sha,
+      message:
+        "Merge pull request #4 from Takazudo/release/1.2.3\n\nPaper-Qualification-v1 8114787878 " +
+        digest(body),
+      verification: { verified: true },
       parents: [{ sha: base }, { sha: head }],
       tree: { sha: head },
     },
@@ -179,6 +219,8 @@ function fixture() {
       (name) => ({ name, conclusion: "success" }),
     );
     const job = {
+      id: id + 100,
+      status: "completed",
       run_id: id,
       run_attempt: 1,
       name: "check",
@@ -201,11 +243,27 @@ function fixture() {
   const qualify = (
     read = get,
     wait = () => assert.fail("unexpected polling"),
-  ) => automatic(c, env, event, read, wait);
-  return { qualify, env, event, get, info, paths, runs, jobs, pr, review };
+  ) => automatic(c, env, event, read, wait, list);
+  return {
+    qualify,
+    latestReviews,
+    env,
+    event,
+    get,
+    info,
+    paths,
+    runs,
+    jobs,
+    pr,
+    comment,
+    page,
+    list,
+    direct,
+    merge: info["git/commits/" + sha],
+  };
 }
 
-test("an exact independently approved merge advances on the first push only", async () => {
+test("owner-only merge with manager-qualified evidence advances on the first push only", async () => {
   await fixture().qualify();
   for (const change of [
     (f) => (f.env.GITHUB_EVENT_NAME = "workflow_dispatch"),
@@ -230,26 +288,119 @@ test("an exact independently approved merge advances on the first push only", as
   }
 });
 
-test("same login, missing, superseded, untrusted, late and stale reviews hold", async () => {
+test("missing, edited, unverified, ambiguous, withdrawn or stale qualifications hold", async () => {
   for (const change of [
-    (f) => (f.info["pulls/4/reviews?per_page=100"] = []),
-    (f) => (f.pr.user.id = 2),
-    (f) => (f.review.user.id = 1),
-    (f) => (f.review.commit_id = base),
-    (f) => (f.review.submitted_at = f.pr.merged_at),
-    (f) => (f.review.state = "COMMENTED"),
-    (f) => (f.review.user.type = "Bot"),
-    (f) => (f.info["collaborators/reviewer/permission"].permission = "read"),
-    (f) => (f.info["collaborators/reviewer/permission"].user.id = 5),
-    ...["DISMISSED", "CHANGES_REQUESTED"].map(
-      (state) => (f) =>
-        f.info["pulls/4/reviews?per_page=100"].push({ ...f.review, state }),
-    ),
+    (f) => {
+      f.page.nodes = [];
+      f.page.totalCount = 0;
+    },
+    (f) => (f.page.pageInfo.hasNextPage = true),
+    (f) => {
+      f.latestReviews.totalCount++;
+      f.latestReviews.nodes.push({ state: "CHANGES_REQUESTED" });
+    },
+    (f) => f.page.totalCount++,
+    (f) => {
+      f.page.nodes.push({ ...f.comment });
+      f.page.totalCount++;
+    },
+    (f) => {
+      f.page.nodes.push({ body: "Paper-Withdrawal-v1 8114787878" });
+      f.page.totalCount++;
+    },
+    (f) => (f.comment.body = "Paper-Withdrawal-v1 8114787878"),
+    (f) => (f.comment.isMinimized = true),
+    (f) => (f.comment.lastEditedAt = f.comment.createdAt),
+    (f) => (f.comment.updatedAt = f.pr.merged_at),
+    (f) => (f.comment.author.databaseId = 3),
+    (f) => (f.comment.authorAssociation = "MEMBER"),
+    (f) => (f.direct.body += " changed"),
+    (f) => (f.direct.updated_at = f.pr.merged_at),
+    (f) => (f.jobs[0].completed_at = f.pr.merged_at),
+    (f) => (f.pr.merged_at = f.comment.createdAt),
+    (f) => (f.merge.verification.verified = false),
+    (f) => (f.merge.message = ""),
+    (f) => (f.merge.message += "\n" + f.merge.message),
+    (f) =>
+      (f.merge.message = f.merge.message.replace("8114787878", "8114787879")),
+    (f) => (f.merge.message = f.merge.message.slice(0, -4) + "ffff"),
+    (f) =>
+      (f.comment.body = f.comment.body.replace("d".repeat(64), "e".repeat(64))),
   ]) {
     const f = fixture();
     change(f);
     await assert.rejects(f.qualify(), String(change));
   }
+});
+
+test("even a bound manager comment must describe this exact candidate and executed CI", async () => {
+  for (const change of [
+    { repository: "other" },
+    { pr: 9 },
+    { version: "0.1.1" },
+    { head: base },
+    { base: head },
+    { tree: sha },
+    { integrity: "wrong" },
+    { decision: "withdrawn" },
+    { reviewSha256: "" },
+    { ci: { run: 99, attempt: 1, job: 110 } },
+    { ci: { run: 10, attempt: 2, job: 110 } },
+    { ci: { run: 10, attempt: 1, job: 999 } },
+  ]) {
+    const f = fixture();
+    const old = f.comment.body;
+    const data = JSON.parse(old.slice(old.indexOf("{")));
+    const body =
+      "Paper-Qualification-v1 " + JSON.stringify({ ...data, ...change });
+    f.merge.message = f.merge.message.replace(digest(old), digest(body));
+    f.direct.body = f.comment.body = body;
+    await assert.rejects(f.qualify());
+  }
+});
+
+test("reservation requires the exact retained evidence even when another run would pass", async () => {
+  const f = fixture();
+  const first = await f.qualify();
+  const retained = JSON.stringify(first);
+  assert.deepEqual(first.prCI, { run: 10, attempt: 1, job: 110 });
+  assert.deepEqual(first.mainCI, { run: 20, attempt: 1, job: 120 });
+  assert.equal(first.qualification.digest, digest(f.comment.body));
+  matchAdmission(await f.qualify(), retained);
+  assert.throws(() => matchAdmission(first, undefined));
+  for (const change of [
+    (g) => g.jobs[1].id++,
+    (g) => {
+      g.runs[1].id = g.jobs[1].run_id = 21;
+      g.info["actions/runs/21/attempts/1/jobs?per_page=100"] =
+        g.info["actions/runs/20/attempts/1/jobs?per_page=100"];
+    },
+    (g) => {
+      g.env.GITHUB_RUN_ID = "31";
+      g.runs[2].id = 31;
+    },
+    (g) => {
+      const old = g.comment.body;
+      g.direct.body = g.comment.body = old.replace(
+        "d".repeat(64),
+        "e".repeat(64),
+      );
+      g.merge.message = g.merge.message.replace(
+        digest(old),
+        digest(g.comment.body),
+      );
+    },
+  ]) {
+    const g = fixture();
+    change(g);
+    const second = await g.qualify();
+    assert.throws(() => matchAdmission(second, retained), /Admission changed/);
+  }
+  f.jobs[0].id++;
+  await assert.rejects(f.qualify());
+  f.page.nodes.push({ body: "Paper-Withdrawal-v1 8114787878" });
+  f.page.totalCount++;
+  await assert.rejects(liveReceipt(first, f.get, f.list), /withdrawn/);
 });
 
 test("ambiguous attempts, wrong PR binding and skipped or failed gates hold", async () => {
@@ -333,8 +484,13 @@ test("workflow limits the automatic path to main receipt changes and keeps dispa
       .split("\n  " + job + ":\n")[1]
       .split(/\n  [a-z-]+:/)[0];
     assert.match(block, /if: github.event_name == 'push'/);
-    assert.match(block, /needs: (admit|release)\n/);
+    assert.match(block, /needs: (admit|release|\[admit, release\])\n/);
   }
+  assert.match(source, /admission: .*steps.evidence.outputs.admission/);
+  assert.equal(
+    source.match(/ADMITTED: .*needs.admit.outputs.admission/g).length,
+    2,
+  );
   assert.equal(source.match(/id-token: write/g).length, 1);
   assert.equal(source.match(/exec npm publish/g).length, 1);
   assert.match(

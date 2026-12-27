@@ -323,6 +323,37 @@ test("a duplicate inserted on an already scanned page blocks the witness", async
   assert.equal(pages, 3);
 });
 
+test("qualification withdrawal or slow receipt reads block the timed witness", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  await reserve(c, claim, f.request);
+  let time = at;
+  await assert.rejects(
+    witness(
+      c,
+      claim,
+      f.request,
+      () => time,
+      async () => {
+        throw Error("withdrawn");
+      },
+    ),
+    /withdrawn/,
+  );
+  await assert.rejects(
+    witness(
+      c,
+      claim,
+      f.request,
+      () => time,
+      async () => {
+        time += 8001;
+      },
+    ),
+    /timed out/,
+  );
+});
+
 test("slow pagination consumes the validation budget even if completion is fresh", async () => {
   const f = fixture();
   await draft(c, f.request);

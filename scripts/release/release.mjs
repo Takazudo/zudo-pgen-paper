@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { automatic, checkDelta, checkPush } from "./automatic.mjs";
+import {
+  formatReceipt,
+  liveReceipt,
+  matchAdmission,
+} from "./qualification.mjs";
 import { readJSON } from "./package.mjs";
 import { admit } from "./admit.mjs";
 import { candidate, prepare } from "./candidate.mjs";
@@ -27,6 +32,8 @@ const env = process.env;
 const [command, arg, extra] = process.argv.slice(2);
 
 async function run() {
+  if (command === "receipt")
+    return formatReceipt(candidate(), ...process.argv.slice(3));
   if (command === "prepare") return prepare(arg, extra);
   if (command === "check") {
     assert.ok(arg);
@@ -60,6 +67,7 @@ async function run() {
     return audit(c);
   }
 
+  let admission;
   const stage = env.STAGE;
   const push = stage === "publish";
   const event = readJSON(env.GITHUB_EVENT_PATH);
@@ -89,7 +97,8 @@ async function run() {
         checkDelta(c, event.before, c.sha),
         "HOLD: no release receipt change",
       );
-      await automatic(c, env, event, api);
+      admission = await automatic(c, env, event, api);
+      if (command === "reserve") matchAdmission(admission, env.ADMITTED);
     }
   }
   if (["admit", "audit", "finalize"].includes(command))
@@ -106,6 +115,9 @@ async function run() {
         assert.equal(tagged, false);
         assert.equal(c.claim, null, "Reserved versions are verification-only");
         assert.equal(state, "absent");
+        const evidence = JSON.stringify(admission);
+        appendFileSync(env.GITHUB_OUTPUT, "admission=" + evidence + "\n");
+        console.log("Admission", evidence);
       }
       if (stage === "verify" || stage === "recover") {
         assert.equal(state, "present");
@@ -128,6 +140,7 @@ async function run() {
         env.GITHUB_RUN_ATTEMPT,
       );
       assert.equal(await registryState(c), "absent");
+      matchAdmission(await automatic(c, env, event, api), env.ADMITTED);
       await reserve(c, claim);
       appendFileSync(env.GITHUB_OUTPUT, "release_id=" + id + "\n");
       return;
@@ -135,9 +148,15 @@ async function run() {
     case "synchronize":
       assert.equal(stage, "publish");
       return synchronize(expected());
-    case "witness":
-      assert.equal(stage, "publish");
-      return witness(c, expected());
+    case "witness": {
+      assert.ok(push);
+      const retained = JSON.parse(env.ADMITTED);
+      assert.equal(retained.integration, c.sha);
+      assert.equal(retained.releaseRun, env.GITHUB_RUN_ID);
+      assert.equal(retained.integrity, c.integrity);
+      assert.ok(retained.qualification);
+      return witness(c, expected(), api, Date.now, () => liveReceipt(retained));
+    }
     case "preflight":
     case "guard":
       assert.ok(arg);

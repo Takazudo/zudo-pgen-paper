@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { liveReceipt, verifyMerge } from "./qualification.mjs";
 import { validateBinding, validateRun } from "./admit.mjs";
 import { compare } from "./candidate.mjs";
 import { currentMain } from "./github.mjs";
@@ -105,60 +106,6 @@ export function checkDelta(c, before, after, read = git) {
   return true;
 }
 
-async function independentReview(pr, get) {
-  const reviews = await get("pulls/" + pr.number + "/reviews?per_page=100");
-  assert.ok(
-    Array.isArray(reviews) && reviews.length < 100,
-    "Incomplete review history",
-  );
-  // Fail closed on unresolved objections and on approvals withdrawn or
-  // superseded after review. A comment from a shared login proves nothing.
-  const decisions = new Map();
-  for (const review of reviews) {
-    if (review.state === "COMMENTED") continue;
-    assert.ok(
-      ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state),
-    );
-    decisions.set(review.user.id, review);
-  }
-  assert.ok(Number.isSafeInteger(pr.user.id));
-  let approved = false;
-  for (const review of decisions.values()) {
-    assert.notEqual(
-      review.state,
-      "CHANGES_REQUESTED",
-      "Outstanding changes requested",
-    );
-    const { user } = review;
-    if (
-      review.state !== "APPROVED" ||
-      review.commit_id !== pr.head.sha ||
-      !(Date.parse(review.submitted_at) < Date.parse(pr.merged_at)) ||
-      user.type !== "User" ||
-      user.id === pr.user.id ||
-      user.id === pr.merged_by.id
-    )
-      continue;
-    assert.ok(Number.isSafeInteger(user.id));
-    assert.match(user.login, /^[a-zA-Z0-9-]+$/);
-    const access = await get("collaborators/" + user.login + "/permission");
-    assert.equal(access.user.id, user.id);
-    if (["write", "maintain", "admin"].includes(access.permission)) {
-      console.log(
-        "Independent review",
-        review.id,
-        user.login,
-        review.commit_id,
-      );
-      approved = true;
-    }
-  }
-  assert.ok(
-    approved,
-    "Missing independent write-authorized approval on the exact head before merge",
-  );
-}
-
 // Poll only absent index entries or pending checks. Never choose between
 // duplicate runs, retry failed checks, or repeat a write.
 async function indexed(read, wait) {
@@ -195,7 +142,7 @@ async function uniqueRun(get, file, event, sha, wait) {
   }, wait);
 }
 
-export async function automatic(c, env, event, get, wait = delay) {
+export async function automatic(c, env, event, get, wait = delay, list) {
   checkPush(env, event);
   assert.equal(c.sha, event.after);
   assert.equal(c.base, event.before);
@@ -215,12 +162,22 @@ export async function automatic(c, env, event, get, wait = delay) {
   assert.equal(pr.base.sha, c.base);
   const head = pr.head.sha;
   assert.match(head, /^[a-f0-9]{40}$/);
-  validateBinding(
-    { ...c, head },
-    pr,
-    await get("git/commits/" + head),
-    await get("git/commits/" + c.sha),
-  );
+  const merge = await get("git/commits/" + c.sha);
+  validateBinding({ ...c, head }, pr, await get("git/commits/" + head), merge);
+  const admission = {
+    repository,
+    owner: event.sender.id,
+    pr: number,
+    version: c.version,
+    base: c.base,
+    head,
+    tree: merge.tree.sha,
+    integrity: c.integrity,
+    integration: c.sha,
+    mergedAt: pr.merged_at,
+    releaseRun: env.GITHUB_RUN_ID,
+    releaseAttempt: 1,
+  };
   for (const [type, sha, branch, label] of [
     ["pull_request", head, pr.head.ref, number],
     ["push", c.sha, "main", "main"],
@@ -236,15 +193,25 @@ export async function automatic(c, env, event, get, wait = delay) {
     assert.equal(check.run_id, run.id);
     assert.equal(check.run_attempt, 1);
     assert.equal(check.head_sha, sha);
-    if (type === "pull_request")
-      assert.ok(Date.parse(check.completed_at) <= Date.parse(pr.merged_at));
+    assert.ok(Number.isSafeInteger(check.id) && check.id > 0);
+    assert.equal(check.status, "completed");
+    const ci = { run: run.id, attempt: run.run_attempt, job: check.id };
+    if (type === "pull_request") {
+      admission.prCI = ci;
+      admission.prCompleted = check.completed_at;
+    } else {
+      admission.mainCI = ci;
+      assert.notEqual(admission.prCI.job, check.id);
+      assert.notEqual(admission.prCI.run, run.id);
+    }
     console.log(type, run.id, 1, sha);
   }
   const self = await uniqueRun(get, workflow, "push", c.sha, wait);
   assert.equal(String(self.id), env.GITHUB_RUN_ID);
   assert.equal(self.head_branch, "main");
   assert.equal(self.status, "in_progress");
-  await independentReview(pr, get);
+  admission.qualification = await liveReceipt(admission, get, list);
+  verifyMerge(merge, admission);
   await currentMain(c.sha, get);
-  console.log("Admitted PR", number, "head", head, "merge", c.sha, c.integrity);
+  return admission;
 }
