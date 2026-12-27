@@ -101,9 +101,12 @@ test("skipped checks, stale attempts and wrong event fail", () => {
     status: "completed",
     conclusion: "success",
   };
-  const steps = ["Workspace checks", "Release tests", "Verify candidate"].map(
-    (name) => ({ name, conclusion: "success" }),
-  );
+  const steps = [
+    "Workspace checks",
+    "Release tests",
+    "Agent workflow contracts",
+    "Verify candidate",
+  ].map((name) => ({ name, conclusion: "success" }));
   const verify = (changes = {}) =>
     validateRun(
       { ...run, ...changes },

@@ -44,10 +44,11 @@ export function inventory(root) {
         else walk(path, lock);
       } else if (e.name === "package.json" && e.isFile()) {
         if (!lock) throw Error("No lock for " + path);
-        const data = JSON.parse(readFileSync(path, "utf8"));
+        const original = readFileSync(path);
+        const data = JSON.parse(original.toString("utf8"));
         if (data.packageManager && !data.packageManager.startsWith("npm@"))
           throw Error("Expected npm " + path);
-        manifests.push({ path, lock, data });
+        manifests.push({ path, lock, data, original });
         for (const key of [
           "overrides",
           "resolutions",
@@ -218,13 +219,34 @@ export async function plan(root, args, { get = lookup, report = audit } = {}) {
     }
   }
   const digest = createHash("sha256")
-    .update(JSON.stringify({ changes, manual }))
+    .update(
+      JSON.stringify({
+        changes,
+        manual,
+        sources: manifests.map(({ path, original }) => [
+          path,
+          createHash("sha256").update(original).digest("hex"),
+        ]),
+      }),
+    )
     .digest("hex");
   if (!dry && args.includes("--apply")) {
     if (!args.includes("--reviewed=" + digest))
       throw Error("Missing or stale reviewed plan digest");
     if (composite || changes.some((x) => x.candidate))
       throw Error("Manual reconciliation required");
+    // Check the complete set before writing even the first root.
+    const current = inventory(root).manifests;
+    if (
+      current.length !== manifests.length ||
+      current.some(
+        ({ path, original, lock }, i) =>
+          path !== manifests[i].path ||
+          lock !== manifests[i].lock ||
+          !original.equals(manifests[i].original),
+      )
+    )
+      throw Error("Manifest drift during resolution");
     for (const m of dirty)
       writeFileSync(m.path, JSON.stringify(m.data, null, 2) + "\n");
   }

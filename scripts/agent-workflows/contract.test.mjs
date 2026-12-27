@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check, names } from "./check.mjs";
 import { inventory, plan, choose, advisory } from "./resolve-bumps.mjs";
-import { validateRun } from "../release/admit.mjs";
+
 import { repository } from "../release/package.mjs";
 const read = (p) => readFileSync(p, "utf8");
 function temp(t) {
@@ -239,11 +239,90 @@ test("actual CI routes and package boundary", () => {
   }
 });
 
-// Exercise Paper's production CI evidence validator with an in-memory delivery
-// ledger. The second destination models interruption, never a live upload.
-test("frozen round, exact evidence, coalescing and recovery", () => {
-  const writes = [],
-    ledger = new Map();
+test("manifest drift in another lock stops every write", async (t) => {
+  const root = temp(t);
+  const original = JSON.stringify({ dependencies: { "@takazudo/a": "1.0.0" } });
+  for (const dir of [root, join(root, "z")]) {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package-lock.json"), "{}");
+    writeFileSync(join(dir, "package.json"), original);
+  }
+  const { digest } = await plan(root, [], { get: () => doc });
+  const changed = join(root, "z/package.json");
+  const concurrent = JSON.stringify({
+    ...JSON.parse(original),
+    description: "concurrent",
+  });
+  const apply = ["--apply", "--reviewed=" + digest];
+  await assert.rejects(
+    plan(root, apply, {
+      get: () => {
+        writeFileSync(changed, concurrent);
+        return doc;
+      },
+    }),
+    /drift/,
+  );
+  assert.equal(read(join(root, "package.json")), original);
+  assert.equal(read(changed), concurrent);
+  await assert.rejects(plan(root, apply, { get: () => doc }), /digest/);
+});
+
+test("inventory names and legacy aliases through nested and linked skills", (t) => {
+  const root = temp(t);
+  for (const path of [
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".agents",
+    ".claude",
+    ".grok",
+    ".codex",
+  ])
+    cpSync(path, join(root, path), { recursive: true });
+  const alias = join(root, ".codex/skills/l-make-release/SKILL.md");
+  const old = read(alias);
+  writeFileSync(alias, old.replaceAll("l-release/", "l-release-audit/"));
+  assert.throws(() => check(root));
+  writeFileSync(alias, old);
+  const hidden = join(root, ".codex/skills/hidden");
+  mkdirSync(hidden);
+  const file = join(hidden, "SKILL.md");
+  for (const declaration of [
+    "name: l-release",
+    "'name': 'l-release' # duplicate",
+    'name: "l-make-release"',
+    "name: >-\n  l-release",
+  ]) {
+    writeFileSync(file, "---\n" + declaration + "\n---\n");
+    assert.throws(() => check(root), /duplicate/);
+  }
+  writeFileSync(file, "---\nname: unrelated\n---\n");
+  check(root);
+  symlinkSync(join(root, ".agents/skills/l-release"), join(hidden, "nested"));
+  assert.throws(() => check(root), /duplicate/);
+});
+
+test("frozen round, exact evidence, coalescing and recovery", async () => {
+  const { claimRound, nextDestination } = await import("./round.mjs");
+  const active = new Map();
+  const [round, other] = await Promise.all(
+    ["D", "later"].map(async (develop) =>
+      claimRound(active, {
+        base: "original",
+        candidateBase: "M",
+        branch: "release/1.2.0",
+        develop,
+        destinations: ["one", "two"],
+      }),
+    ),
+  );
+  assert.deepEqual(other, round);
+  assert.equal(round.develop, "D");
+  assert.throws(
+    () =>
+      nextDestination({ round, target: "main", integratedDevelop: "later" }),
+    /frozen develop/,
+  );
   const repo = { full_name: repository };
   const run = {
     repository: repo,
@@ -251,43 +330,67 @@ test("frozen round, exact evidence, coalescing and recovery", () => {
     path: ".github/workflows/check.yml",
     event: "pull_request",
     head_branch: "release/1.2.0",
+    id: 101,
     head_sha: "A",
     run_attempt: 1,
     status: "completed",
     conclusion: "success",
   };
-  const steps = ["Workspace checks", "Release tests", "Verify candidate"].map(
-    (name) => ({ name, conclusion: "success" }),
-  );
-  const jobs = { jobs: [{ name: "check", conclusion: "success", steps }] };
-  let round;
-  const claim = (develop) => (round ??= { base: "M", develop });
+  const steps = [
+    "Workspace checks",
+    "Release tests",
+    "Agent workflow contracts",
+    "Guard release routing",
+    "Verify candidate",
+  ].map((name) => ({ name, conclusion: "success" }));
+  const jobs = {
+    jobs: [
+      {
+        name: "check",
+        conclusion: "success",
+        steps,
+        head_sha: "A",
+        run_id: 101,
+        run_attempt: 1,
+      },
+    ],
+  };
+
+  const writes = [],
+    ledger = { one: "ready", two: "unknown" };
   const deliver = (target, base, head) => {
-    if (target !== "main") return;
-    assert.equal(base, round.base);
-    validateRun(run, jobs, "pull_request", head, "release/1.2.0", 1);
-    for (const destination of ["one", "two"]) {
-      const status = ledger.get(destination);
-      if (status === "verified") continue;
-      assert.equal(status, "ready");
+    const destination = nextDestination({
+      round,
+      target,
+      base,
+      head,
+      run,
+      jobs,
+      ledger,
+      integratedDevelop: "D",
+    });
+    if (destination) {
       writes.push(destination);
-      ledger.set(destination, "verified");
+      ledger[destination] = "verified";
     }
   };
-  assert.equal(claim("D"), claim("later"));
-  assert.equal(round.develop, "D");
   for (const ref of ["feature", "sync"]) deliver("develop", "M", ref);
-  steps[2].conclusion = "skipped";
+  steps[4].conclusion = "skipped";
   assert.throws(() => deliver("main", "M", "A"));
-  steps[2].conclusion = "success";
+  steps[4].conclusion = "success";
   assert.throws(() => deliver("main", "changed", "A"));
   assert.throws(() => deliver("main", "M", "bot"));
   assert.deepEqual(writes, []);
   run.head_sha = "bot";
-  ledger.set("one", "ready");
+  run.id = 102;
   assert.throws(() => deliver("main", "M", "bot"));
+  jobs.jobs[0].head_sha = "bot";
+  jobs.jobs[0].run_id = 102;
+  deliver("main", "M", "bot");
+  assert.throws(() => deliver("main", "M", "bot"), /Hold for reconciliation/);
   assert.deepEqual(writes, ["one"]);
-  ledger.set("two", "ready");
+  ledger.two = "ready";
+  deliver("main", "M", "bot");
   deliver("main", "M", "bot");
   assert.deepEqual(writes, ["one", "two"]);
 });

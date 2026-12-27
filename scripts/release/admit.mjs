@@ -19,6 +19,8 @@ export function validateRun(run, jobs, event, sha, branch, attempt) {
   for (const name of [
     "Workspace checks",
     "Release tests",
+    "Agent workflow contracts",
+    ...(event === "pull_request" ? ["Guard release routing"] : []),
     "Verify candidate",
   ]) {
     const matches = check.steps.filter((s) => s.name === name);
