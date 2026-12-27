@@ -3,3 +3,40 @@
 @import "@takazudo/zudo-doc/content.css";
 @import "@takazudo/zudo-doc/page-loading.css";
 @import "@takazudo/zudo-doc/features.css";
+
+/* Graphite already shares the neutral surfaces, text and controls with
+   zudo-patterns. Keep explicit choices of other theme packs intact. */
+html:root[data-theme-pack="graphite"] {
+  --zd-accent: light-dark(#17191b, #f2f3f2);
+  --zd-accent-hover: var(--zd-fg);
+  --zd-selection-bg: light-dark(#d2d7d6, #46484b);
+  --zd-selection-fg: var(--zd-accent);
+  --zd-matched-keyword-bg: var(--zd-selection-bg);
+  --zd-matched-keyword-fg: var(--zd-selection-fg);
+  --zd-syntax-keyword: var(--zd-accent);
+  --zdc-nav-active-indicator-color: var(--zd-selection-bg);
+  accent-color: var(--zd-accent);
+}
+
+/* The pack also paints a fixed copper fill behind active navigation. */
+html:root[data-theme-pack="graphite"]
+  :is(
+    #desktop-sidebar,
+    [data-zd-mobile-sidebar],
+    [data-header-nav],
+    [data-zd-toc]
+  )
+  a[aria-current]:not([aria-current="false"]),
+html:root[data-theme-pack="graphite"]
+  :is(#desktop-sidebar, [data-zd-mobile-sidebar])
+  div:has(> a[aria-current="page"]) {
+  background-color: var(--zd-selection-bg);
+}
+
+/* Keep the full project name visible on narrow screens. */
+a[data-header-brand] {
+  font-size: min(var(--text-title), 5vw);
+}
+.zd-home-copy > h1[data-zd-site-name] {
+  font-size: min(var(--text-heading), 8.5vw);
+}

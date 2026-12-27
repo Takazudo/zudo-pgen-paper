@@ -5,3 +5,5 @@ dist/
 .zfb/
 .env*
 .zfb-build/
+apps/*/public/mark.svg
+apps/*/public/social-card.png
