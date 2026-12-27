@@ -25,3 +25,35 @@ for (const [site, route] of [
     `${route}\n  ${policy}`,
   );
 }
+
+const brand = new URL("./brand/", import.meta.url);
+const card = readFileSync(new URL("social-card.png", brand));
+assert.equal(card.readUInt32BE(16), 1200);
+assert.equal(card.readUInt32BE(20), 630);
+for (const site of ["docs", "demo"]) {
+  const dist = new URL(`./${site}/dist/`, import.meta.url);
+  for (const asset of ["mark.svg", "social-card.png"]) {
+    assert.deepEqual(
+      readFileSync(new URL(asset, dist)),
+      readFileSync(new URL(asset, brand)),
+    );
+  }
+  const host = site === "docs" ? "zudo-pgen-paper" : "zudo-pgen-paper-demo";
+  for (const page of site === "docs"
+    ? ["index.html", "ja/index.html"]
+    : ["index.html"]) {
+    const html = readFileSync(new URL(page, dist), "utf8");
+    assert.match(html, /<title>zudo-pgen-paper<\/title>/);
+    const icon = html.match(/<link [^>]*rel="?icon"?[^>]*>/)?.[0];
+    assert.ok(icon?.includes("/mark.svg"));
+    const header = html.match(/<header\b.*?<\/header>/s)?.[0];
+    assert.ok(
+      header?.includes("/mark.svg") && header.includes("zudo-pgen-paper"),
+    );
+    const image = html.match(
+      /<meta [^>]*property="?og:image"?(?=[\s>])[^>]*>/,
+    )?.[0];
+    assert.ok(image?.includes(`https://${host}.zudolab.dev/social-card.png`));
+    assert.match(html, /<meta [^>]*summary_large_image[^>]*>/);
+  }
+}

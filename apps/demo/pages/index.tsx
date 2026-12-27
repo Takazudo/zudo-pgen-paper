@@ -1,6 +1,11 @@
 import { clientScript } from "@takazudo/zfb";
 import { canvasSize } from "../src/templates.js";
 
+const name = "zudo-pgen-paper";
+const description = "Draw, edit and export vector art with JavaScript.";
+const site = "https://zudo-pgen-paper-demo.zudolab.dev/";
+const card = site + "social-card.png";
+
 function label(en: string, ja: string) {
   return (
     <>
@@ -160,24 +165,30 @@ export default function Demo() {
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <meta
           http-equiv="Content-Security-Policy"
-          content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
         />
-        <title>Paper · Drawing studio</title>
+        <title>{name}</title>
+        <link rel="icon" href="/mark.svg" type="image/svg+xml" />
+        <meta name="description" content={description} />
+        <meta property="og:title" content={name} />
+        <meta property="og:site_name" content={name} />
+        <meta property="og:description" content={description} />
+        <meta property="og:type" content="website" />
+        <meta property="og:url" content={site} />
+        <meta property="og:image" content={card} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:image:alt" content={name} />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:image" content={card} />
         <link rel="stylesheet" href="/studio.css" />
         <script type="module" src={clientScript("studio")} />
       </head>
       <body data-worker={clientScript("paper-worker")}>
         <header>
           <h1>
-            <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-              <path
-                d="M2 10 16 3l14 7-14 7Z M2 16l14 7 14-7M2 22l14 7 14-7"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2.5"
-              />
-            </svg>{" "}
-            Paper
+            <img src="/mark.svg" width="32" height="32" alt="" />
+            {name}
           </h1>
           <span class="subtitle">
             /　{label("Drawing studio", "ドローイングスタジオ")}
@@ -197,7 +208,7 @@ export default function Demo() {
           <a href="/licenses.txt">{label("Licenses", "ライセンス")}</a>
         </footer>
         <dialog id="dialog" aria-labelledby="heading">
-          <h2 id="heading">Paper API</h2>
+          <h2 id="heading">{name} API</h2>
           <p>
             {label(
               "Use M, E or P to choose a standard tool. Drag on the canvas or choose Example input, then Run. Add the preview as a single undoable operation. Ctrl/⌘ + Z undoes, Shift redoes.",

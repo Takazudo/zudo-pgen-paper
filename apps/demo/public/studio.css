@@ -1,13 +1,18 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#eff1f5, #101117);
-  --panel: light-dark(#fff, #1b1c24);
-  --fg: light-dark(#1c2030, #f6f5ff);
-  --soft: light-dark(#555e71, #b1b4c7);
-  --line: light-dark(#d8dce5, #353641);
-  --accent: light-dark(#5034c7, #b2a4ff);
-  --wash: light-dark(#eeeaff, #332d51);
-  --error: light-dark(#af2445, #ff98a7);
+  --bg: light-dark(#f2f3f2, #242629);
+  --panel: light-dark(#e8ebea, #2d3034);
+  --code-bg: light-dark(#e8ebea, #202225);
+  --fg: light-dark(#3a4146, #d3d5d9);
+  --soft: light-dark(#566168, #adb2b8);
+  --line: light-dark(#d2d7d6, #41464d);
+  --control: light-dark(#737d86, #858d96);
+  --accent: light-dark(#17191b, #f2f3f2);
+  --hover: light-dark(#e1e5e4, #35383d);
+  --selected: light-dark(#d2d7d6, #46484b);
+  --error: light-dark(#89504e, #ce9b97);
+  --shadow: light-dark(#00000014, #00000033);
+  --backdrop: light-dark(#00000059, #00000099);
   font:
     14px/1.5 system-ui,
     sans-serif;
@@ -41,9 +46,9 @@ button,
 input[type="text"],
 #name,
 textarea {
-  border: 1px solid var(--line);
+  border: 1px solid var(--control);
   border-radius: 7px;
-  background: var(--panel);
+  background: var(--bg);
   padding: 7px 11px;
 }
 button {
@@ -56,26 +61,36 @@ button:disabled {
   opacity: 0.52;
   cursor: default;
 }
-button:enabled:hover,
+button:enabled:hover {
+  background: var(--hover);
+  border-color: var(--soft);
+}
 button[aria-pressed="true"] {
   color: var(--accent);
-  background: var(--wash);
+  background: var(--selected);
 }
 button.primary,
 #register {
-  color: var(--panel);
+  color: var(--bg);
   background: var(--accent);
   border-color: var(--accent);
 }
 button.primary:enabled:hover,
 #register:enabled:hover {
-  filter: brightness(1.15);
-  background: var(--accent);
-  color: var(--panel);
+  background: var(--fg);
+  border-color: var(--fg);
 }
 :focus-visible {
-  outline: 3px solid #388ef6;
-  outline-offset: 2px;
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+#mine :focus-visible,
+#layers :focus-visible {
+  outline-offset: 1px;
+}
+::selection {
+  color: var(--accent);
+  background: var(--selected);
 }
 header,
 footer,
@@ -99,7 +114,8 @@ h1 {
   font-size: 22px;
   letter-spacing: -0.6px;
 }
-h1 svg,
+h1,
+h2,
 a,
 output,
 b {
@@ -128,7 +144,7 @@ dialog {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
-  box-shadow: 0 3px 12px #12132e05;
+  box-shadow: 0 3px 12px var(--shadow);
 }
 aside {
   padding: 18px;
@@ -162,6 +178,12 @@ label {
   gap: 10px;
   margin: 3px 0;
   padding: 7px 8px;
+}
+.tools button:not([aria-pressed="true"], :hover) {
+  background: transparent;
+}
+.tools button[aria-pressed="true"] {
+  box-shadow: inset 3px 0 var(--accent);
 }
 .tools button span,
 #layers span {
@@ -220,8 +242,9 @@ input[type="checkbox"] {
   max-width: max(540px, calc((100dvh - 440px) * 1.5));
   margin: auto;
   position: relative;
+  /* Match the drawing renderer in both themes. */
   background: #0c0c15;
-  box-shadow: 0 6px 16px #10102221;
+  box-shadow: 0 6px 16px var(--shadow);
 }
 canvas {
   width: 100%;
@@ -314,7 +337,7 @@ code {
   color: var(--accent);
 }
 textarea {
-  background: var(--bg);
+  background: var(--code-bg);
   height: clamp(205px, 32vh, 390px);
   resize: vertical;
   padding: 12px;
@@ -343,7 +366,7 @@ dialog {
   color: inherit;
 }
 dialog::backdrop {
-  background: #10112288;
+  background: var(--backdrop);
 }
 dialog p {
   margin: 16px 0;
@@ -383,6 +406,10 @@ dialog p {
   header {
     padding: 10px;
     gap: 6px;
+    flex-wrap: wrap;
+  }
+  header button {
+    padding-inline: 6px;
   }
   .subtitle {
     display: none;
@@ -423,11 +450,12 @@ dialog p {
     display: none;
   }
   h1 {
-    font-size: 18px;
-    gap: 4px;
+    font-size: 16px;
+    gap: 6px;
   }
-  h1 svg {
+  h1 img {
     width: 24px;
+    height: 24px;
   }
   .row,
   .bar {
@@ -441,5 +469,11 @@ dialog p {
   }
   footer {
     padding: 10px;
+  }
+}
+
+@media (max-width: 374px) {
+  h1 {
+    flex-basis: 100%;
   }
 }
