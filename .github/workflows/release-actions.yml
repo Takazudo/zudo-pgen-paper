@@ -1,15 +1,18 @@
 name: Paper release
 
 on:
+  push:
+    branches: [main]
+    paths: [release-candidate.json]
   workflow_dispatch:
     inputs:
       stage:
         type: choice
-        options: [admit, tag, publish, verify, recover, withdraw]
-        default: admit
+        options: [verify, recover, withdraw]
+        default: verify
         required: true
       release_id:
-        description: Reviewed numeric release ID for publish, verify or recover
+        description: Original numeric release ID for verify or recover
         type: string
         required: false
       version:
@@ -43,8 +46,8 @@ concurrency:
   cancel-in-progress: ${{ inputs.stage == 'withdraw' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
 env:
   RELEASE_ID: ${{ inputs.release_id }}
-  PAPER_NPM_MAINTAINER: ${{ vars.PAPER_NPM_MAINTAINER }}
-  STAGE: ${{ inputs.stage }}
+  PAPER_NPM_MAINTAINER: takazudo
+  STAGE: ${{ github.event_name == 'push' && 'publish' || inputs.stage }}
   RELEASE_VERSION: ${{ inputs.version }}
   PR_NUMBER: ${{ inputs.pr }}
   CANDIDATE_SHA: ${{ inputs.candidate }}
@@ -62,7 +65,7 @@ jobs:
       - run: echo 'Cancellation requested. Confirm earlier jobs have stopped and check for side effects.'
 
   admit:
-    if: github.repository == 'Takazudo/zudo-pgen-paper' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.stage != 'withdraw'
+    if: github.repository == 'Takazudo/zudo-pgen-paper' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && (github.event_name == 'push' || inputs.stage == 'verify' || inputs.stage == 'recover')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -71,13 +74,14 @@ jobs:
       actions: read
     steps:
       - name: Require P09 qualification and reviewed commit for writes
-        if: inputs.stage != 'admit' && inputs.stage != 'verify'
+        if: inputs.stage == 'recover'
         run: |
           test "$GITHUB_SHA" = "$PAPER_QUALIFIED_SHA"
           test "$CANDIDATE_SHA" = "$PAPER_REVIEWED_HEAD"
           test "$GITHUB_RUN_ATTEMPT" = 1
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -93,7 +97,7 @@ jobs:
         shell: bash
         run: node scripts/release/release.mjs admit "$RUNNER_TEMP/paper.tgz" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: inputs.stage == 'publish'
+        if: github.event_name == 'push'
         with:
           name: admitted-paper
           path: ${{ runner.temp }}/paper.tgz
@@ -101,27 +105,26 @@ jobs:
 
   release:
     needs: admit
-    if: inputs.stage == 'tag' || inputs.stage == 'publish'
+    if: github.event_name == 'push'
+    outputs:
+      release_id: ${{ steps.reserve.outputs.release_id }}
     environment: paper-release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "26.15.0"
           package-manager-cache: false
-      - name: Create or confirm the tag and draft
-        if: inputs.stage == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/release/release.mjs draft
-      - name: Claim the upload on the reviewed draft
-        if: inputs.stage == 'publish'
+      - name: Recheck admission, create tag and draft, reserve once
         id: reserve
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,7 +134,9 @@ jobs:
   # them during the OIDC job. It waits for the exact upload step to start.
   draft-witness:
     needs: release
-    if: inputs.stage == 'publish'
+    env:
+      RELEASE_ID: ${{ needs.release.outputs.release_id }}
+    if: github.event_name == 'push'
     environment: npm-production
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -157,7 +162,9 @@ jobs:
 
   publish:
     needs: release
-    if: inputs.stage == 'publish'
+    env:
+      RELEASE_ID: ${{ needs.release.outputs.release_id }}
+    if: github.event_name == 'push'
     environment: npm-production
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -193,11 +200,13 @@ jobs:
           exec npm publish ./paper.tgz --fetch-retries=0 --ignore-scripts --provenance --access public --tag latest --registry=https://registry.npmjs.org/
 
   audit:
-    needs: [admit, draft-witness, publish]
+    needs: [admit, release, draft-witness, publish]
+    env:
+      RELEASE_ID: ${{ needs.release.outputs.release_id || inputs.release_id }}
     if: >-
       !cancelled() && needs.admit.result == 'success' &&
       (inputs.stage == 'verify' || inputs.stage == 'recover' ||
-      (inputs.stage == 'publish' && needs.publish.result == 'success' && needs.draft-witness.result == 'success'))
+      (github.event_name == 'push' && needs.release.result == 'success' && needs.publish.result == 'success' && needs.draft-witness.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -220,10 +229,12 @@ jobs:
         run: node scripts/release/release.mjs audit | tee -a "$GITHUB_STEP_SUMMARY"
 
   finalize:
-    needs: audit
+    needs: [release, audit]
+    env:
+      RELEASE_ID: ${{ needs.release.outputs.release_id || inputs.release_id }}
     if: >-
       !cancelled() && needs.audit.result == 'success' &&
-      (inputs.stage == 'publish' || inputs.stage == 'recover')
+      (github.event_name == 'push' || inputs.stage == 'recover')
     environment: paper-release
     runs-on: ubuntu-latest
     timeout-minutes: 10

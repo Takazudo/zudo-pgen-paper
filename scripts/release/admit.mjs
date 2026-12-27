@@ -21,7 +21,9 @@ export function validateRun(run, jobs, event, sha, branch, attempt) {
     "Release tests",
     "Verify candidate",
   ]) {
-    const step = check.steps.find((s) => s.name === name);
+    const matches = check.steps.filter((s) => s.name === name);
+    assert.equal(matches.length, 1);
+    const [step] = matches;
     assert.equal(step?.conclusion, "success", name + " must execute");
   }
 }
