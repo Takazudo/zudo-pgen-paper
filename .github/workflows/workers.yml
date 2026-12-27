@@ -1,0 +1,84 @@
+name: Paper Workers
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        type: choice
+        options: [docs, demo]
+        required: true
+      withdraw:
+        type: boolean
+        description: Cancel pending deployment for this site without deploying
+        default: false
+      deploy:
+        type: boolean
+        description: Deploy the rehearsed Worker after qualification and approval
+        default: false
+        required: true
+
+permissions:
+  contents: read
+concurrency:
+  group: paper-worker-${{ inputs.site }}
+  cancel-in-progress: ${{ inputs.withdraw && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+
+jobs:
+  withdraw:
+    if: inputs.withdraw && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Cancellation requested. Confirm earlier jobs have stopped and check for side effects.'
+  worker:
+    if: >-
+      !inputs.withdraw && github.run_attempt == '1' &&
+      github.repository == 'Takazudo/zudo-pgen-paper' && github.ref == 'refs/heads/main' &&
+      (inputs.site == 'docs' || inputs.site == 'demo')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ inputs.deploy && format('paper-{0}', inputs.site) || 'paper-rehearsal' }}
+    env:
+      SITE: ${{ inputs.site }}
+      CF_SEND_TELEMETRY: "false"
+    steps:
+      - name: Require qualified integration for deployment
+        if: inputs.deploy
+        env:
+          QUALIFIED: ${{ vars.PAPER_QUALIFIED_SHA }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_SHA" = "$QUALIFIED"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run check
+      - name: Rehearse selected Worker without credentials
+        id: build
+        run: bash scripts/release/workers/rehearse.sh "$SITE"
+      - name: Refuse placeholder-only builds
+        if: inputs.deploy
+        run: test -n "$(find "apps/$SITE/dist" -type f -name '*.html' -size +0c -print -quit)"
+      - name: Deploy the same static build
+        if: inputs.deploy
+        working-directory: ${{ steps.build.outputs.directory }}
+        env:
+          PAPER_QUALIFIED_SHA: ${{ vars.PAPER_QUALIFIED_SHA }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          node "$GITHUB_WORKSPACE/scripts/release/release.mjs" worker
+          unset GH_TOKEN
+          node_modules/.bin/cf deploy --prebuilt
+      - name: Check public response
+        if: inputs.deploy
+        env:
+          HOST: ${{ steps.build.outputs.host }}
+        run: curl --fail --show-error --silent --retry 5 --retry-all-errors --location "https://$HOST/" --output /dev/null

@@ -1,0 +1,245 @@
+name: Paper release
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        type: choice
+        options: [admit, tag, publish, verify, recover, withdraw]
+        default: admit
+        required: true
+      release_id:
+        description: Reviewed numeric release ID for publish, verify or recover
+        type: string
+        required: false
+      version:
+        description: Stable version without v
+        type: string
+        required: true
+      pr:
+        description: Release PR number
+        type: string
+        required: true
+      candidate:
+        description: Reviewed release PR head SHA
+        type: string
+        required: true
+      integration:
+        description: Accepted merge SHA on main
+        type: string
+        required: true
+      pr_run:
+        description: PR check run ID/attempt
+        type: string
+        required: true
+      main_run:
+        description: Main check run ID/attempt
+        type: string
+        required: true
+
+permissions: {}
+concurrency:
+  group: paper-release
+  cancel-in-progress: ${{ inputs.stage == 'withdraw' && github.ref == 'refs/heads/main' && github.run_attempt == '1' }}
+env:
+  RELEASE_ID: ${{ inputs.release_id }}
+  PAPER_NPM_MAINTAINER: ${{ vars.PAPER_NPM_MAINTAINER }}
+  STAGE: ${{ inputs.stage }}
+  RELEASE_VERSION: ${{ inputs.version }}
+  PR_NUMBER: ${{ inputs.pr }}
+  CANDIDATE_SHA: ${{ inputs.candidate }}
+  INTEGRATION_SHA: ${{ inputs.integration }}
+  PR_RUN: ${{ inputs.pr_run }}
+  MAIN_RUN: ${{ inputs.main_run }}
+  PAPER_QUALIFIED_SHA: ${{ vars.PAPER_QUALIFIED_SHA }}
+  PAPER_REVIEWED_HEAD: ${{ vars.PAPER_REVIEWED_HEAD }}
+
+jobs:
+  withdraw:
+    if: inputs.stage == 'withdraw' && github.ref == 'refs/heads/main' && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Cancellation requested. Confirm earlier jobs have stopped and check for side effects.'
+
+  admit:
+    if: github.repository == 'Takazudo/zudo-pgen-paper' && github.ref == 'refs/heads/main' && github.run_attempt == '1' && inputs.stage != 'withdraw'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Require P09 qualification and reviewed commit for writes
+        if: inputs.stage != 'admit' && inputs.stage != 'verify'
+        run: |
+          test "$GITHUB_SHA" = "$PAPER_QUALIFIED_SHA"
+          test "$CANDIDATE_SHA" = "$PAPER_REVIEWED_HEAD"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm run check
+      - run: node --test scripts/release/*.test.mjs
+      - run: node scripts/test-pack.mjs "$RUNNER_TEMP/paper.tgz"
+      - name: Verify both CI runs, reviewed tree, tarball, tag and registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node scripts/release/release.mjs admit "$RUNNER_TEMP/paper.tgz" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.stage == 'publish'
+        with:
+          name: admitted-paper
+          path: ${{ runner.temp }}/paper.tgz
+          if-no-files-found: error
+
+  release:
+    needs: admit
+    if: inputs.stage == 'tag' || inputs.stage == 'publish'
+    environment: paper-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Create or confirm the tag and draft
+        if: inputs.stage == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs draft
+      - name: Claim the upload on the reviewed draft
+        if: inputs.stage == 'publish'
+        id: reserve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs reserve
+
+  # Contents read cannot list private drafts. Only this sibling can see
+  # them during the OIDC job. It waits for the exact upload step to start.
+  draft-witness:
+    needs: release
+    if: inputs.stage == 'publish'
+    environment: npm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Wait for upload preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs synchronize
+      - name: Verify live draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs witness
+
+  publish:
+    needs: release
+    if: inputs.stage == 'publish'
+    environment: npm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: admitted-paper
+          path: ${{ runner.temp }}/upload
+      - name: Check archive, approved claim, registry and main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test ! -s "$HOME/.npmrc"
+          node scripts/release/release.mjs preflight "$RUNNER_TEMP/upload/paper.tgz"
+      - name: Await draft witness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/release/release.mjs guard "$RUNNER_TEMP/upload/paper.tgz"
+          unset GH_TOKEN
+          cd "$RUNNER_TEMP/upload"
+          exec npm publish ./paper.tgz --fetch-retries=0 --ignore-scripts --provenance --access public --tag latest --registry=https://registry.npmjs.org/
+
+  audit:
+    needs: [admit, draft-witness, publish]
+    if: >-
+      !cancelled() && needs.admit.result == 'success' &&
+      (inputs.stage == 'verify' || inputs.stage == 'recover' ||
+      (inputs.stage == 'publish' && needs.publish.result == 'success' && needs.draft-witness.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      verified: ${{ steps.audit.outputs.verified }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Verify registry signature, signed SLSA subject and exact invocation
+        id: audit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/release.mjs audit | tee -a "$GITHUB_STEP_SUMMARY"
+
+  finalize:
+    needs: audit
+    if: >-
+      !cancelled() && needs.audit.result == 'success' &&
+      (inputs.stage == 'publish' || inputs.stage == 'recover')
+    environment: paper-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Confirm the audited claim, registry and live main before finalization
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDITED_CLAIM: ${{ needs.audit.outputs.verified }}
+        run: node scripts/release/release.mjs finalize | tee -a "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,8 @@ name: Pull request checks
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -13,11 +15,26 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "26.15.0"
           package-manager-cache: false
       - run: npm ci
-      - run: npm run check
+      - name: Workspace checks
+        run: npm run check
+      - name: Release tests
+        run: node --test scripts/release/*.test.mjs
+      - name: Identify release merge
+        id: merge
+        if: github.event_name == 'push' && hashFiles('release-candidate.json') != ''
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          node -p '"candidate=" + (require("./release-candidate.json").base === process.env.BASE)' >> "$GITHUB_OUTPUT"
+      - name: Verify candidate
+        if: startsWith(github.head_ref, 'release/') || steps.merge.outputs.candidate == 'true'
+        run: |
+          node scripts/test-pack.mjs "$RUNNER_TEMP/paper.tgz"
+          node scripts/release/release.mjs check "$RUNNER_TEMP/paper.tgz"

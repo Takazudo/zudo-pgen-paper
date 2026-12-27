@@ -1,0 +1,8 @@
+{
+  "name": "paper-workers-release",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "cf": "1.4.0"
+  }
+}
