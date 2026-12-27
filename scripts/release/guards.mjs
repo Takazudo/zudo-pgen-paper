@@ -71,8 +71,15 @@ const handoffLimitMs = 3000;
 
 // A dedicated Actions step. Its started_at bounds ALL validation time,
 // including both scans and the final direct read of the reviewed ID.
-export async function witness(c, claim, get = api, now = Date.now) {
+export async function witness(
+  c,
+  claim,
+  get = api,
+  now = Date.now,
+  verifyQualification,
+) {
   const start = now();
+  if (verifyQualification) await verifyQualification();
   await checkDraft(c, claim, get);
   const elapsed = now() - start;
   assert.ok(

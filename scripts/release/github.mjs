@@ -265,6 +265,7 @@ export async function draft(c, request = api) {
     ? await confirmRelease(c, release, request)
     : await writeRelease(c, request, c.notes, true);
   console.log(confirmed.html_url, "Release ID", confirmed.id);
+  return String(confirmed.id);
 }
 
 export async function reserve(c, claim, request = api) {

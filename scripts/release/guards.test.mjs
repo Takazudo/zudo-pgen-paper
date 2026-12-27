@@ -258,9 +258,9 @@ test("release and Worker dispatches reject reruns and withdrawal cannot reach a 
         /release\.mjs" worker\n\s+unset GH_TOKEN\n\s+node_modules\/\.bin\/cf deploy --prebuilt/,
       );
     } else {
-      assert.match(source, /inputs.stage != 'withdraw'/);
+      assert.match(source, /options: \[verify, recover, withdraw\]/);
       const publish = source.split("\n  publish:")[1].split("\n  audit:")[0];
-      assert.match(publish, /if: inputs.stage == 'publish'/);
+      assert.match(publish, /if: github.event_name == 'push'/);
       assert.doesNotMatch(publish, /contents: write/);
       assert.match(
         publish,
@@ -270,7 +270,7 @@ test("release and Worker dispatches reject reruns and withdrawal cannot reach a 
         publish,
         /release\.mjs guard[^\n]+\n +unset GH_TOKEN\n +cd "\$RUNNER_TEMP\/upload"\n +exec npm publish/,
       );
-      assert.match(source, /finalize:\n\s+needs: audit/);
+      assert.match(source, /finalize:\n\s+needs: \[release, audit\]/);
       assert.match(source, /needs.audit.result == 'success'/);
     }
   }
@@ -321,6 +321,37 @@ test("a duplicate inserted on an already scanned page blocks the witness", async
   };
   await assert.rejects(witness(c, claim, get), /Multiple releases/);
   assert.equal(pages, 3);
+});
+
+test("qualification withdrawal or slow receipt reads block the timed witness", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  await reserve(c, claim, f.request);
+  let time = at;
+  await assert.rejects(
+    witness(
+      c,
+      claim,
+      f.request,
+      () => time,
+      async () => {
+        throw Error("withdrawn");
+      },
+    ),
+    /withdrawn/,
+  );
+  await assert.rejects(
+    witness(
+      c,
+      claim,
+      f.request,
+      () => time,
+      async () => {
+        time += 8001;
+      },
+    ),
+    /timed out/,
+  );
 });
 
 test("slow pagination consumes the validation budget even if completion is fresh", async () => {
