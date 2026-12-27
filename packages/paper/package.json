@@ -1,6 +1,6 @@
 {
   "name": "@takazudo/zudo-pgen-paper",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Portable drawing commands and geometry for Node, workers and browsers",
   "license": "MIT",
   "repository": {
