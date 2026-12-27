@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import test from "node:test";
+import { witness } from "./guards.mjs";
 import { automatic, checkDelta } from "./automatic.mjs";
 import {
   digest,
@@ -140,9 +141,10 @@ function fixture() {
     pageInfo: { hasNextPage: false },
     nodes: [],
   };
+  const latestOpinionatedReviews = structuredClone(latestReviews);
   const list = async (n) => {
     assert.equal(n, 4);
-    return { comments: page, latestReviews };
+    return { comments: page, latestReviews, latestOpinionatedReviews };
   };
   const direct = {
     id: Number(comment.fullDatabaseId),
@@ -247,6 +249,7 @@ function fixture() {
   return {
     qualify,
     latestReviews,
+    latestOpinionatedReviews,
     env,
     event,
     get,
@@ -285,6 +288,64 @@ test("owner-only merge with manager-qualified evidence advances on the first pus
     const f = fixture();
     change(f);
     await assert.rejects(f.qualify(), String(change));
+  }
+});
+
+function reviews(connection, ...states) {
+  connection.totalCount = states.length;
+  connection.nodes = states.map((state) => ({ state }));
+}
+
+test("a later comment cannot clear a formal change request at admission", async () => {
+  const f = fixture();
+  reviews(f.latestReviews, "COMMENTED", "APPROVED");
+  reviews(f.latestOpinionatedReviews, "APPROVED", "CHANGES_REQUESTED");
+  await assert.rejects(f.qualify(), /Unresolved review/);
+});
+
+test("a request hidden by a comment blocks reservation recheck and the timed witness", async () => {
+  const f = fixture();
+  const admitted = await f.qualify();
+  const retained = JSON.stringify(admitted);
+  reviews(f.latestReviews, "COMMENTED");
+  reviews(f.latestOpinionatedReviews, "CHANGES_REQUESTED");
+  await assert.rejects(
+    async () => matchAdmission(await f.qualify(), retained),
+    /Unresolved review/,
+  );
+  await assert.rejects(
+    witness(c, {}, f.get, Date.now, () => liveReceipt(admitted, f.get, f.list)),
+    /Unresolved review/,
+  );
+});
+
+test("zero reviews, dismissed requests and subsequent approvals permit manager qualification", async () => {
+  const f = fixture();
+  const retained = JSON.stringify(await f.qualify());
+  for (const [latest, opinion] of [
+    ["COMMENTED", []],
+    ["DISMISSED", []],
+    ["DISMISSED", ["DISMISSED"]],
+    ["APPROVED", ["APPROVED"]],
+    ["COMMENTED", ["APPROVED"]],
+  ]) {
+    reviews(f.latestReviews, latest);
+    reviews(f.latestOpinionatedReviews, ...opinion);
+    matchAdmission(await f.qualify(), retained);
+  }
+});
+
+test("both review connections must be complete and have known states", async () => {
+  for (const key of ["latestReviews", "latestOpinionatedReviews"]) {
+    for (const change of [
+      (page) => (page.pageInfo.hasNextPage = true),
+      (page) => page.totalCount++,
+      (page) => reviews(page, "PENDING"),
+    ]) {
+      const f = fixture();
+      change(f[key]);
+      await assert.rejects(f.qualify());
+    }
   }
 });
 

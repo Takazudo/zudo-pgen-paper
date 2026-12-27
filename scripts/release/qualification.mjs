@@ -69,6 +69,9 @@ export async function comments(pr) {
           latestReviews(first:100) {
             totalCount pageInfo { hasNextPage } nodes { state }
           }
+          latestOpinionatedReviews(first:100) {
+            totalCount pageInfo { hasNextPage } nodes { state }
+          }
           comments(first:100) {
             totalCount pageInfo { hasNextPage }
             nodes {
@@ -88,14 +91,22 @@ export async function comments(pr) {
 }
 
 export async function liveReceipt(a, get = api, list = comments) {
-  const { comments: page, latestReviews } = await list(a.pr);
-  assert.equal(latestReviews.pageInfo.hasNextPage, false);
-  assert.equal(latestReviews.totalCount, latestReviews.nodes.length);
-  for (const review of latestReviews.nodes)
-    assert.ok(
-      ["APPROVED", "COMMENTED", "DISMISSED"].includes(review.state),
-      "Unresolved review",
-    );
+  const {
+    comments: page,
+    latestReviews,
+    latestOpinionatedReviews,
+  } = await list(a.pr);
+  // A COMMENTED review can supersede a reviewer's latest entry without
+  // resolving their last formal CHANGES_REQUESTED decision.
+  for (const [reviews, allowed] of [
+    [latestReviews, ["APPROVED", "COMMENTED", "DISMISSED"]],
+    [latestOpinionatedReviews, ["APPROVED", "DISMISSED"]],
+  ]) {
+    assert.equal(reviews.pageInfo.hasNextPage, false);
+    assert.equal(reviews.totalCount, reviews.nodes.length);
+    for (const review of reviews.nodes)
+      assert.ok(allowed.includes(review.state), "Unresolved review");
+  }
 
   assert.equal(page.pageInfo.hasNextPage, false);
   assert.equal(page.totalCount, page.nodes.length);
