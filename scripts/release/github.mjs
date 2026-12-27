@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import { repository } from "./package.mjs";
 
 export async function api(path, method = "GET", data) {
@@ -24,7 +25,9 @@ export async function api(path, method = "GET", data) {
 export async function tagState(c, get = api) {
   const refs = await get("git/matching-refs/tags/" + c.tag);
   assert.ok(Array.isArray(refs));
-  const ref = refs.find((r) => r.ref === "refs/tags/" + c.tag);
+  const matches = refs.filter((r) => r.ref === "refs/tags/" + c.tag);
+  assert.ok(matches.length <= 1, "Ambiguous release tag");
+  const [ref] = matches;
   if (!ref) return false;
   assert.equal(ref.object.type, "commit");
   assert.equal(ref.object.sha, c.sha, "Never move a tag");
@@ -44,7 +47,7 @@ async function write(c, request, path, method, body) {
   return request(path, method, body);
 }
 
-export async function findRelease(c, get = api) {
+export async function findRelease(c, get = api, expectedId) {
   // Only the contents:write jobs can see drafts. Never stop at the first match.
   let match = null;
   const seen = new Set();
@@ -57,12 +60,21 @@ export async function findRelease(c, get = api) {
         "Ambiguous release listing",
       );
       seen.add(r.id);
+      // An untagged draft with the expected title or ID is a conflict, never
+      // evidence of either a valid release or an available name.
+      if (r.name === c.tag || r.id === expectedId)
+        assert.equal(r.tag_name, c.tag, "Release tag mismatch");
       if (r.tag_name !== c.tag) continue;
       assert.equal(match, null, "Multiple releases for " + c.tag);
       assert.equal(r.name, c.tag);
       assert.equal(r.target_commitish, c.sha);
       assert.equal(r.prerelease, false);
       assert.equal(typeof r.draft, "boolean");
+      assert.ok(
+        typeof r.updated_at === "string" &&
+          Number.isFinite(Date.parse(r.updated_at)),
+        "Missing release timestamp",
+      );
       match = r;
     }
     if (releases.length < 100) return match;
@@ -118,6 +130,38 @@ export async function readReservation(c, get = api) {
   return value;
 }
 
+const releaseFields = [
+  "id",
+  "tag_name",
+  "name",
+  "target_commitish",
+  "prerelease",
+  "draft",
+  "body",
+  "updated_at",
+];
+
+function sameRelease(actual, expected) {
+  for (const field of releaseFields)
+    assert.equal(
+      actual[field],
+      expected[field],
+      "Release changed during pagination: " + field,
+    );
+}
+
+async function confirmRelease(c, listed, get) {
+  // Pagination is not a snapshot. Always scan again, then read the reviewed
+  // ID directly after the live branch check. No polling in the witness.
+  const repeated = await findRelease(c, get, listed.id);
+  assert.ok(repeated, "Release disappeared during pagination");
+  sameRelease(repeated, listed);
+  await currentMain(c.sha, get);
+  const release = await get("releases/" + listed.id);
+  sameRelease(release, listed);
+  return release;
+}
+
 export async function checkDraft(
   c,
   expected,
@@ -127,40 +171,66 @@ export async function checkDraft(
   assert.ok(expected);
   assert.ok(await tagState(c, get));
   assert.deepEqual(await readReservation(c, get), expected);
-  const listed = await findRelease(c, get);
+  const listed = await findRelease(c, get, Number(expected.releaseId));
   assert.ok(listed, "Missing release");
   assert.equal(String(listed.id), expected.releaseId);
   assert.equal(listed.body.replaceAll("\r\n", "\n"), claimedNotes(c, expected));
   if (!allowPublished) assert.equal(listed.draft, true);
+  return confirmRelease(c, listed, get);
+}
 
-  // Pagination is not a snapshot. A new duplicate can arrive on an earlier
-  // page. Rescan before the final direct read of the reviewed release ID.
-  if (!allowPublished) {
-    const repeated = await findRelease(c, get);
-    assert.equal(repeated?.id, listed.id, "Release changed during pagination");
-    assert.equal(repeated.body, listed.body);
-    assert.equal(repeated.updated_at, listed.updated_at);
-    assert.equal(repeated.draft, true);
-    await currentMain(c.sha, get);
-  }
-  const release = await get("releases/" + expected.releaseId);
-  for (const field of [
-    "id",
+// Never infer that a body-only PATCH kept the draft attached to its tag.
+// Only the list may lag behind a validated write and a matching direct GET.
+// Retry reads alone, and only for absence or the exact pre-write snapshot.
+async function writeRelease(c, request, body, isDraft, previous) {
+  const data = {
+    tag_name: c.tag,
+    target_commitish: c.sha,
+    name: c.tag,
+    draft: isDraft,
+    prerelease: false,
+    body,
+    ...(!isDraft && { make_latest: "true" }),
+  };
+  assert.ok(await tagState(c, request));
+  if (previous) await confirmRelease(c, previous, request);
+  const written = await write(
+    c,
+    request,
+    previous ? "releases/" + previous.id : "releases",
+    previous ? "PATCH" : "POST",
+    data,
+  );
+  assert.ok(
+    Number.isSafeInteger(written.id) && written.id > 0,
+    "Invalid release ID",
+  );
+  if (previous) assert.equal(written.id, previous.id, "Changed release ID");
+  for (const key of [
     "tag_name",
-    "name",
     "target_commitish",
-    "prerelease",
+    "name",
     "draft",
-    "body",
-    "updated_at",
-  ]) {
+    "prerelease",
+  ])
     assert.equal(
-      release[field],
-      listed[field],
-      "Release changed during pagination: " + field,
+      written[key],
+      data[key],
+      "Unexpected release write response: " + key,
     );
+  assert.equal(written.body.replaceAll("\r\n", "\n"), body);
+  for (const wait of [0, 250, 750, 1500, 3000]) {
+    if (wait) await delay(wait);
+    sameRelease(await request("releases/" + written.id), written);
+    const listed = await findRelease(c, request, written.id);
+    if (!listed) continue;
+    if (previous && releaseFields.every((key) => listed[key] === previous[key]))
+      continue;
+    sameRelease(listed, written);
+    assert.ok(await tagState(c, request));
+    return confirmRelease(c, listed, request);
   }
-  return release;
+  throw Error("Release list did not converge for ID " + written.id);
 }
 
 export async function draft(c, request = api) {
@@ -169,31 +239,32 @@ export async function draft(c, request = api) {
     null,
     "Version already reserved",
   );
-  let release = await findRelease(c, request);
-  if (release)
-    assert.ok(
-      release.draft && release.body.replaceAll("\r\n", "\n") === c.notes,
-    );
+  const release = await findRelease(c, request);
+  if (release) {
+    assert.equal(release.draft, true);
+    assert.equal(release.body.replaceAll("\r\n", "\n"), c.notes);
+  }
   if (!(await tagState(c, request))) {
+    assert.equal(release, null, "Release exists without the expected tag");
     await write(c, request, "git/refs", "POST", {
       ref: "refs/tags/" + c.tag,
       sha: c.sha,
     });
     assert.ok(await tagState(c, request));
+  } else {
+    // An earlier POST may already have succeeded. Never create a second draft.
+    assert.ok(release, "Existing tag without a visible draft");
   }
-  if (!release) {
-    await write(c, request, "releases", "POST", {
-      tag_name: c.tag,
-      name: c.tag,
-      target_commitish: c.sha,
-      body: c.notes,
-      draft: true,
-    });
-    release = await findRelease(c, request);
-  }
-  assert.equal(release.draft, true);
-  assert.equal(release.body.replaceAll("\r\n", "\n"), c.notes);
-  console.log(release.html_url, "Release ID", release.id);
+  if (!release)
+    assert.equal(
+      await findRelease(c, request),
+      null,
+      "Draft appeared during tag creation",
+    );
+  const confirmed = release
+    ? await confirmRelease(c, release, request)
+    : await writeRelease(c, request, c.notes, true);
+  console.log(confirmed.html_url, "Release ID", confirmed.id);
 }
 
 export async function reserve(c, claim, request = api) {
@@ -203,10 +274,11 @@ export async function reserve(c, claim, request = api) {
     null,
     "Already reserved. Use verify only.",
   );
-  const release = await findRelease(c, request);
+  const release = await findRelease(c, request, Number(claim.releaseId));
   assert.equal(release?.draft, true);
   assert.equal(String(release.id), claim.releaseId);
   assert.equal(release.body.replaceAll("\r\n", "\n"), c.notes);
+  await confirmRelease(c, release, request);
   const tag = claimTag(c);
   const object = await write(c, request, "git/tags", "POST", {
     tag,
@@ -220,19 +292,14 @@ export async function reserve(c, claim, request = api) {
     sha: object.sha,
   });
   assert.deepEqual(await readReservation(c, request), claim);
-  await write(c, request, "releases/" + release.id, "PATCH", {
-    body: claimedNotes(c, claim),
-  });
+  await writeRelease(c, request, claimedNotes(c, claim), true, release);
   await checkDraft(c, claim, request);
 }
 
 export async function finalize(c, claim, request = api) {
   const release = await checkDraft(c, claim, request, true);
   if (release.draft)
-    await write(c, request, "releases/" + release.id, "PATCH", {
-      draft: false,
-      make_latest: "true",
-    });
+    await writeRelease(c, request, claimedNotes(c, claim), false, release);
   const result = await checkDraft(c, claim, request, true);
   assert.equal(result.draft, false);
   console.log(result.html_url);

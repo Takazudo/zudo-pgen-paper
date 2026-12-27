@@ -9,6 +9,7 @@ import {
   reserve,
   tagState,
   checkDraft,
+  readReservation,
   currentMain,
 } from "./github.mjs";
 import {
@@ -19,7 +20,8 @@ import {
   witness,
   guard,
 } from "./guards.mjs";
-import { repository } from "./package.mjs";
+import { checkVersion } from "./registry.mjs";
+import { packageName, repository } from "./package.mjs";
 
 const c = {
   tag: "v0.1.0",
@@ -27,6 +29,7 @@ const c = {
   integrity: "sri",
   notes: "Notes",
 };
+const temporaryTag = "untagged-1d5e196653fc4a3a5e88";
 const claim = reservation(c, "1", "42", "1");
 const at = Date.parse("2026-12-01T02:00:01Z");
 const jobs = () => ({
@@ -49,12 +52,12 @@ const jobs = () => ({
     ],
   })),
 });
-function fixture() {
+function fixture(version = c) {
   const state = {
     refs: [],
     releases: [],
     writes: [],
-    main: { name: "main", protected: true, commit: { sha: c.sha } },
+    main: { name: "main", protected: true, commit: { sha: version.sha } },
     jobs: jobs(),
   };
   state.request = async (path, method, data) => {
@@ -66,7 +69,10 @@ function fixture() {
       assert.ok(!state.refs.some((r) => r.ref === data.ref));
       state.refs.push({
         ref: data.ref,
-        object: { type: data.sha === c.sha ? "commit" : "tag", sha: data.sha },
+        object: {
+          type: data.sha === version.sha ? "commit" : "tag",
+          sha: data.sha,
+        },
       });
       return data;
     }
@@ -85,17 +91,25 @@ function fixture() {
       const offset = 100 * (Number(path.split("page=").at(-1)) - 1);
       return structuredClone(state.releases.slice(offset, offset + 100));
     }
-    if (path === "releases")
-      return state.releases.push({
+    if (path === "releases") {
+      state.releases.push({
+        updated_at: "2026-12-01T00:00:00Z",
         ...data,
         id: 1,
         prerelease: false,
         html_url: "mock",
       });
+      return structuredClone(state.releases.at(-1));
+    }
     if (path === "releases/1") {
       const release = state.releases.find((r) => r.id === 1);
       assert.ok(release, "Release 404");
-      if (method === "PATCH") Object.assign(release, data);
+      if (method === "PATCH") {
+        Object.assign(release, data);
+        // Model the observed result of a partial draft edit.
+        if (!data.tag_name) release.tag_name = temporaryTag;
+        release.updated_at = "2026-12-01T00:00:01Z";
+      }
       return structuredClone(release);
     }
     assert.fail(path);
@@ -394,4 +408,228 @@ test("only the Actions receipt follows the witness's exact-ID read", async () =>
     "releases/1",
     "actions/runs/42/attempts/1/jobs?per_page=100",
   ]);
+});
+
+test("creation and both explicit PATCHes tolerate only delayed list visibility", async () => {
+  const f = fixture();
+  const patches = [];
+  let stale;
+  let lagged = 0;
+  const request = async (path, method, data) => {
+    if (path.startsWith("releases?") && stale) {
+      const reply = stale;
+      stale = undefined;
+      lagged++;
+      return reply;
+    }
+    if (method && path.startsWith("releases")) {
+      stale = structuredClone(f.releases);
+      if (method === "PATCH") patches.push(data);
+    }
+    return f.request(path, method, data);
+  };
+  await draft(c, request);
+  await reserve(c, claim, request);
+  await witness(c, claim, request);
+  await finalize(c, claim, request);
+  const marked = {
+    tag_name: c.tag,
+    target_commitish: c.sha,
+    name: c.tag,
+    prerelease: false,
+    draft: true,
+    body: c.notes + "\n\n<!-- paper-publish:1/42/1 -->",
+  };
+  assert.deepEqual(patches, [
+    marked,
+    { ...marked, draft: false, make_latest: "true" },
+  ]);
+  assert.equal(lagged, 3);
+  assert.equal(f.writes.length, 6);
+});
+
+test("a missing list entry never retries creation, including a later tag dispatch", async () => {
+  const f = fixture();
+  let polls = 0;
+  const request = async (path, method, data) => {
+    if (path.startsWith("releases?") && f.releases.length) {
+      polls++;
+      return [];
+    }
+    return f.request(path, method, data);
+  };
+  await assert.rejects(draft(c, request), /did not converge/);
+  assert.equal(polls, 5);
+  await assert.rejects(draft(c, request), /without a visible draft/);
+  await draft(c, f.request);
+  assert.equal(f.writes.length, 2);
+});
+
+test("never accept an untagged draft or changed ID on write, list or direct read", async () => {
+  for (const point of ["response", "list", "direct"]) {
+    for (const patch of [
+      { tag_name: temporaryTag },
+      { id: 2 },
+      { target_commitish: "d".repeat(40) },
+      { draft: false },
+      { body: "edited" },
+    ]) {
+      const f = fixture();
+      await draft(c, f.request);
+      let patched = false;
+      let conflicts = 0;
+      const request = async (path, method, data) => {
+        const result = await f.request(path, method, data);
+        if (method === "PATCH") patched = true;
+        if (
+          patched &&
+          ((point === "response" && method === "PATCH") ||
+            (point === "list" && path.startsWith("releases?")) ||
+            (point === "direct" && path === "releases/1" && !method))
+        ) {
+          conflicts++;
+          Object.assign(Array.isArray(result) ? result[0] : result, patch);
+        }
+        return result;
+      };
+      await assert.rejects(reserve(c, claim, request));
+      assert.equal(conflicts, 1);
+      assert.deepEqual(await readReservation(c, f.request), claim);
+      await assert.rejects(reserve(c, claim, f.request), /Already reserved/);
+      assert.equal(f.writes.length, 5);
+    }
+  }
+});
+
+test("a detached draft conflicts with its title even beside a correctly tagged release", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  f.releases.push({ ...f.releases[0], id: 9, tag_name: temporaryTag });
+  await assert.rejects(reserve(c, claim, f.request), /Release tag mismatch/);
+  f.releases.shift();
+  await assert.rejects(draft(c, f.request), /Release tag mismatch/);
+  assert.equal(f.writes.length, 2);
+});
+
+test("an inconsistent direct read cannot consume an upload reservation", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  const request = async (...args) => {
+    const result = await f.request(...args);
+    if (args[0] === "releases/1") result.tag_name = temporaryTag;
+    return result;
+  };
+  await assert.rejects(reserve(c, claim, request), /changed during pagination/);
+  assert.equal(f.writes.length, 2);
+  assert.equal(await readReservation(c, f.request), null);
+});
+
+test("a fresh version can pass the tag and registry checks while the failed version stays reserved", async () => {
+  const next = {
+    ...c,
+    tag: "v0.1.1",
+    version: "0.1.1",
+    sha: "f".repeat(40),
+    maintainer: "approved",
+  };
+  const f = fixture(next);
+  const abandoned = reservation(c, "499266901", "52071818705", "1");
+  const original = {
+    id: Number(abandoned.releaseId),
+    name: c.tag,
+    tag_name: temporaryTag,
+    target_commitish: c.sha,
+    draft: true,
+    prerelease: false,
+    updated_at: "2026-12-27T06:57:43Z",
+    body: c.notes + "\n\n<!-- paper-publish:499266901/52071818705/1 -->",
+  };
+  const oldSHA = "d".repeat(40);
+  const tag = "paper-upload/" + c.tag;
+  const refs = [
+    { ref: "refs/tags/" + c.tag, object: { type: "commit", sha: c.sha } },
+    { ref: "refs/tags/" + tag, object: { type: "tag", sha: oldSHA } },
+  ];
+  f.releases.push(structuredClone(original));
+  f.refs.push(...structuredClone(refs));
+  const request = async (path, ...args) =>
+    path === "git/tags/" + oldSHA
+      ? {
+          tag,
+          sha: oldSHA,
+          object: { type: "commit", sha: c.sha },
+          message: JSON.stringify(abandoned),
+        }
+      : f.request(path, ...args);
+  const registry = () =>
+    checkVersion(next, {
+      name: packageName,
+      maintainers: [{ name: next.maintainer }],
+      "dist-tags": { latest: "0.0.0-stage" },
+      versions: {
+        "0.0.0-stage": {
+          name: packageName,
+          version: "0.0.0-stage",
+          _npmUser: { name: next.maintainer },
+        },
+      },
+    });
+  assert.equal(await readReservation(next, request), null);
+  assert.equal(await tagState(next, request), false);
+  assert.equal(registry(), "absent");
+  await assert.rejects(draft(c, request), /already reserved/);
+  await assert.rejects(reserve(c, abandoned, request), /Already reserved/);
+  await assert.rejects(witness(c, abandoned, request), /Release tag mismatch/);
+  assert.equal(f.writes.length, 0);
+  const fresh = reservation(next, "1", "77", "1");
+  await draft(next, request);
+  await reserve(next, fresh, request);
+  await preflight(next, fresh, registry, request);
+  await witness(next, fresh, request);
+  assert.deepEqual(f.releases[0], original);
+  assert.deepEqual(f.refs.slice(0, 2), refs);
+  assert.deepEqual(await readReservation(c, request), abandoned);
+});
+
+test("a body-only marker edit can detach the reviewed tag and cannot be repaired or replayed", async () => {
+  const f = fixture();
+  await draft(c, f.request);
+  const partial = (path, method, data) =>
+    f.request(path, method, method === "PATCH" ? { body: data.body } : data);
+  await assert.rejects(reserve(c, claim, partial), /tag_name/);
+  assert.equal(f.releases[0].tag_name, temporaryTag);
+  assert.equal(f.releases[0].name, c.tag);
+  assert.equal(
+    f.releases[0].body,
+    c.notes + "\n\n<!-- paper-publish:1/42/1 -->",
+  );
+  assert.ok(await tagState(c, f.request));
+  assert.deepEqual(await readReservation(c, f.request), claim);
+  await assert.rejects(witness(c, claim, f.request), /Release tag mismatch/);
+  await assert.rejects(finalize(c, claim, f.request), /Release tag mismatch/);
+  await assert.rejects(reserve(c, claim, f.request), /Already reserved/);
+  assert.equal(f.writes.length, 5);
+});
+
+test("a failed create receipt or conflicting readback never causes another POST", async () => {
+  for (const point of ["lost", "id", "duplicate", "target", "timestamp"]) {
+    const f = fixture();
+    const request = async (path, method, data) => {
+      const result = await f.request(path, method, data);
+      if (path === "releases") {
+        if (point === "lost") throw Error("Lost response");
+        if (point === "id") result.id = 2;
+        if (point === "duplicate") f.releases.push({ ...result, id: 2 });
+        if (point === "target") result.target_commitish = "e".repeat(40);
+        if (point === "timestamp") delete result.updated_at;
+      }
+      return result;
+    };
+    await assert.rejects(draft(c, request));
+    assert.equal(f.writes.length, 2);
+    if (point === "duplicate")
+      await assert.rejects(draft(c, f.request), /Multiple releases/);
+    else await draft(c, f.request);
+    assert.equal(f.writes.length, 2);
+  }
 });
