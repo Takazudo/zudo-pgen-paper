@@ -1,11 +1,17 @@
 ---
 title: "Changelog"
-description: "Track package and drawing format changes."
+description: "See what Paper 0.1.1 supports and how it handles Drawing v1."
 sidebar_position: 4
 ---
 
-## Unreleased
+<span id="unreleased" />
 
-Drawing v1 introduces rectangles, ellipses, cubic paths and validation budgets. During 0.x a breaking API change requires a minor bump and migration notes. The drawing version changes independently of the package.
+## 0.1.1
 
-Added geometry queries, seeded streams, the drawing builder, Canvas and SVG rendering, layer interchange, trusted callbacks and a separate QuickJS guest worker.
+Paper 0.1.1 is available on npm. The public API and Drawing v1 format are unchanged from the 0.1.0 release candidate. No migration is required.
+
+Build and validate drawings with rectangles, ellipses and cubic Bézier paths. Set limits on commands and vertices, query geometry and use seeded randomness for repeatable results. Render to Canvas, export SVG or convert a drawing to editable layers.
+
+Run trusted callbacks directly. External scripts run in a dedicated QuickJS worker.
+
+The drawing format is versioned independently of the package. During 0.x, breaking API changes require a minor version bump and migration notes.

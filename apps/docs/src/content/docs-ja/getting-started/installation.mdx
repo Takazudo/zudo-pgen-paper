@@ -1,14 +1,13 @@
 ---
 title: "インストール"
-description: "リポジトリから ESM パッケージをビルドします。"
+description: "npm から Paper をインストールし、最初の TypeScript の例を実行します。"
 sidebar_position: 2
 ---
 
-初回の npm 公開までは、[リポジトリ](https://github.com/Takazudo/zudo-pgen-paper)のルートで Node 26.15.0 を使ってビルドします。
+プロジェクトのルートで Paper をインストールします。ESM パッケージには TypeScript の型定義が含まれています。
 
 ```sh
-npm ci
-npm run build:package
+npm install @takazudo/zudo-pgen-paper
 ```
 
-次の例を同じ場所に first.ts として保存し、`node first.ts` を実行します。Paper の変更後は再ビルドしてください。
+[最初の図形](/ja/docs/getting-started/first-drawing/)のコードを同じディレクトリに `first.ts` として保存し、そこで Node 26.15.0 を使って `node first.ts` を実行します。この例では描画コマンドが 1 件あることを確認し、成功すると何も出力せずに終了します。
