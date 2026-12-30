@@ -1,14 +1,13 @@
 ---
 title: "Installation"
-description: "Build the ESM package from a checkout."
+description: "Install Paper from npm and run your first TypeScript example."
 sidebar_position: 2
 ---
 
-Use Node 26.15.0 at the root of [the repository](https://github.com/Takazudo/zudo-pgen-paper). Before the first npm release, use the local workspace package.
+Install Paper in the root of your project. The ESM package includes TypeScript declarations.
 
 ```sh
-npm ci
-npm run build:package
+npm install @takazudo/zudo-pgen-paper
 ```
 
-Save the next example as first.ts in that directory and run `node first.ts`. Rebuild after changing Paper.
+Save the code from [First Drawing](/docs/getting-started/first-drawing/) as `first.ts` in the same directory. With Node 26.15.0, run `node first.ts` there. The example checks that the drawing contains one command and exits silently on success.
