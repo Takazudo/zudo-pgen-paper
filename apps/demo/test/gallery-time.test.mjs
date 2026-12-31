@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { works } from "../src/gallery/time.ts";
+import { runWork } from "./gallery-helpers.mjs";
+
+const close = (x, y) => assert.ok(Math.abs(x - y) < 1e-6, `${x} != ${y}`);
+const center = ({ box: b }) => ({
+  x: b.x + b.width / 2,
+  y: b.y + b.height / 2,
+});
+const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const radius = (q) => distance(q, { x: 584, y: 380 });
+const angle = ({ x, y }) =>
+  (Math.atan2(x - 584, 380 - y) + Math.PI * 2) % (Math.PI * 2);
+const rings = (commands) => commands.filter((c) => c.type === "ellipse");
+const frames = (commands) => commands.filter((c) => c.type === "rect");
+const straight = {
+  points: [
+    { x: 50, y: 190 },
+    { x: 850, y: 190 },
+  ],
+  closed: false,
+};
+
+test("Each production link bends from the preceding end to the next start and finishes with a diamond", async () => {
+  const { commands } = await runWork(works[0]);
+  const bars = frames(commands);
+  const links = commands.filter((c) => !c.closed && c.points?.length === 4);
+  assert.equal(bars.length, 5);
+  assert.equal(links.length, bars.length - 1);
+  for (const [
+    i,
+    {
+      points: [a, b, c, d],
+    },
+  ] of links.entries()) {
+    const prev = bars[i],
+      next = bars[i + 1];
+    close(a.x, prev.box.x + prev.box.width);
+    close(a.y, center(prev).y);
+    close(d.x, next.box.x);
+    close(d.y, center(next).y);
+    assert.ok(a.x < b.x && b.x < d.x && a.y < d.y);
+    close(a.y, b.y);
+    close(b.x, c.x);
+    close(c.y, d.y);
+  }
+  const diamond = commands.find((c) => c.closed);
+  const [l, t, r, b] = diamond.points;
+  close(l.y, r.y);
+  close(t.x, b.x);
+  assert.ok(l.x < t.x && t.x < r.x && t.y < l.y && b.y > l.y);
+  close(l.x, commands.at(-2).points[1].x);
+});
+
+test("Focus arcs leave short breaks, with two distinct radial ticks inside the final break", async () => {
+  const { commands } = await runWork(works[1]);
+  const arcs = commands.slice(0, -2);
+  assert.equal(arcs.length, 5);
+  let end = 0;
+  for (const arc of arcs) {
+    const start = angle(arc.points[0]),
+      finish = angle(arc.points.at(-1));
+    assert.ok(!arc.closed && arc.points[0].outDx);
+    assert.ok(start > end && finish - start > start - end);
+    close(radius(arc.points[0]), radius(arc.points.at(-1)));
+    end = finish;
+  }
+  const [left, right] = commands.slice(-2).map(({ points: [a, b] }) => {
+    assert.ok(
+      radius(a) < radius(arcs[0].points[0]) &&
+        radius(b) > radius(arcs[0].points[0]),
+    );
+    close(angle(a), angle(b));
+    return angle(a);
+  });
+  assert.ok(
+    left > end &&
+      left < 2 * Math.PI &&
+      right > 0 &&
+      right < angle(arcs[0].points[0]),
+  );
+});
+
+test("Each season encloses three month marks and the outer bracket spans the requested months", async () => {
+  const { commands } = await runWork(works[2]);
+  const seasons = commands.filter((c) => c.closed);
+  assert.equal(seasons.length, 4);
+  const months = rings(commands).map(center);
+  assert.equal(months.length, 12);
+  for (const { points } of seasons) {
+    const angles = points.map(angle);
+    const inside = months.filter(
+      (m) => angle(m) > Math.min(...angles) && angle(m) < Math.max(...angles),
+    );
+    assert.equal(inside.length, 3);
+    assert.ok(inside.every((m) => radius(m) < Math.min(...points.map(radius))));
+  }
+  const bracket = commands.at(-1).points;
+  assert.ok(
+    Math.min(...bracket.map(radius)) >
+      Math.max(...seasons.flatMap((c) => c.points.map(radius))),
+  );
+  assert.ok(
+    radius(bracket[0]) < radius(bracket[1]) &&
+      radius(bracket.at(-1)) < radius(bracket.at(-2)),
+  );
+  close(
+    (angle(bracket.at(-1)) - angle(bracket[0]) + 2 * Math.PI) % (2 * Math.PI),
+    (4 * Math.PI) / 6,
+  );
+});
+
+test("Night shift wraps at the day boundary and both sides hatch only the handovers", async () => {
+  const { commands } = await runWork(works[3]);
+  const bars = frames(commands)
+    .filter((c) => !c.fill)
+    .map((c) => c.box);
+  assert.equal(new Set(bars.map((b) => b.y)).size, 3);
+  const night = bars.filter((b) => b.y === Math.max(...bars.map((v) => v.y)));
+  assert.equal(night.length, 2);
+  assert.ok(
+    night.some((b) => b.x === 236) && night.some((b) => b.x + b.width === 932),
+  );
+  const hatch = commands.filter(
+    (c) => c.points && c.points[0].x !== c.points[1].x,
+  );
+  assert.equal(hatch.length, 24);
+  for (const {
+    points: [a, b],
+  } of hatch) {
+    const shared = bars.filter((v) => a.x >= v.x && b.x <= v.x + v.width);
+    assert.equal(shared.length, 2);
+    assert.ok(
+      a.x < b.x &&
+        a.y > b.y &&
+        shared.some((v) => v.y === b.y && v.y + v.height === a.y),
+    );
+  }
+});
+
+test("Only one tilted card floats above the middle work limit", async () => {
+  const { commands } = await runWork(works[4]);
+  const columns = [[], [], []];
+  for (const card of frames(commands).filter((c) => !c.fill)) {
+    columns[Math.floor((center(card).x - 236) / 232)].push(card.box);
+  }
+  assert.deepEqual(
+    columns.map((c) => c.length),
+    [2, 3, 2],
+  );
+  const extras = commands.filter((c) => c.closed);
+  assert.equal(extras.length, 1);
+  const divider = commands.find(
+    (c) => c.points?.length === 2 && c.points[0].y === c.points[1].y,
+  );
+  const line = divider.points[0].y;
+  assert.ok(
+    extras[0].points.every((q) => q.x > 468 && q.x < 700 && q.y < line),
+  );
+  assert.notEqual(extras[0].points[0].y, extras[0].points[1].y);
+  assert.ok(columns[1].every((b) => b.y > line));
+});
+
+test("Each key leads down a drawing column to a perpendicular stop on the timing sheet", async () => {
+  const { commands } = await runWork(works[5]);
+  const axis = commands[0].points;
+  assert.ok(axis[0].x === axis[1].x && axis[1].y > axis[0].y);
+  const keys = rings(commands);
+  assert.equal(new Set(keys.map((c) => center(c).x)).size, 4);
+  for (const key of keys) {
+    const { x, y } = center(key);
+    const i = commands.indexOf(key);
+    const [a, b] = commands[i + 1].points,
+      [l, r] = commands[i + 2].points;
+    assert.ok(x > axis[0].x && b.y > a.y && a.y > y && l.x < x && r.x > x);
+    close(a.y, y + key.box.height / 2);
+    close(a.x, x);
+    close(b.x, x);
+    close(b.y, l.y);
+    close(l.y, r.y);
+  }
+});
+test("Equal and accelerating samples follow the handled path, meeting at its ends only", async () => {
+  const { commands } = await runWork(works[6]);
+  const open = rings(commands)
+    .filter((c) => !c.fill)
+    .map(center);
+  const filled = rings(commands)
+    .filter((c) => c.fill)
+    .map(center);
+  assert.equal(open.length, 9);
+  assert.equal(filled.length, 9);
+  for (const [i, q] of filled.entries()) {
+    if (i === 0 || i === 8) close(distance(q, open[i]), 0);
+    else
+      assert.ok(
+        open.every((a) => distance(a, q) > rings(commands)[0].box.width / 2),
+      );
+  }
+  const line = rings((await runWork(works[6], straight)).commands);
+  const dots = line.filter((c) => c.fill).map((c) => center(c).x);
+  line
+    .filter((c) => !c.fill)
+    .forEach((c, i) => close(center(c).x, 50 + 100 * i));
+  for (let i = 2; i < dots.length; i++)
+    assert.ok(dots[i] - dots[i - 1] > dots[i - 1] - dots[i - 2]);
+});
+
+test("Walking bands stay between concentric rest pairs and a closed walk adds the return trip", async () => {
+  const { commands } = await runWork(works[7]);
+  const stops = rings(commands);
+  assert.equal(stops.length, 6);
+  for (const [i, point] of [
+    { x: 105, y: 512 },
+    { x: 608, y: 411 },
+    { x: 1100, y: 310 },
+  ].entries()) {
+    const [big, small] = stops.slice(i * 2);
+    assert.ok(big.box.width > small.box.width && !big.fill && !small.fill);
+    close(distance(center(big), point), 0);
+    close(distance(center(small), point), 0);
+  }
+  const bands = (c) => c.filter((b) => b.type === "path");
+  const forward = bands((await runWork(works[7], straight)).commands);
+  assert.ok(forward.length > 1);
+  let end = 50;
+  for (const b of forward) {
+    assert.ok(b.stroke > 1 && b.points[0].x > end);
+    end = b.points.at(-1).x;
+  }
+  assert.ok(end < 850);
+  const closed = await runWork(works[7], { ...straight, closed: true });
+  assert.equal(bands(closed.commands).length, forward.length * 2);
+});
+
+test("Both day rulers bracket exactly the same shared hours, split across midnight", async () => {
+  const brackets = (commands) => commands.filter((c) => c.points?.length === 4);
+  const { commands } = await runWork(works[8]);
+  const shared = brackets(commands);
+  assert.equal(shared.length, 4);
+  for (const [i, { x, width }] of [
+    { x: 69, width: 421 },
+    { x: 706, width: 425 },
+  ].entries()) {
+    const hour = (q) => (24 * (q.x - x)) / width;
+    const [early, late] = shared.slice(2 * i);
+    close(hour(early.points[0]), 0);
+    close(hour(early.points.at(-1)), 2);
+    close(hour(late.points[0]), 21);
+    close(hour(late.points.at(-1)), 24);
+    for (const {
+      points: [a, b, c, d],
+    } of [early, late]) {
+      close(a.x, b.x);
+      close(c.x, d.x);
+      close(b.y, c.y);
+      close(a.y, d.y);
+      assert.ok(i ? b.y < a.y : b.y > a.y);
+    }
+  }
+  const separate = await runWork(works[8], undefined, { count: 2 });
+  assert.equal(brackets(separate.commands).length, 0);
+  assert.ok(frames(separate.commands).length >= 2);
+});
+
+test("Flags bound the waiting glass, replaced by parallel work marks on overlap", async () => {
+  const { commands } = await runWork(works[9]);
+  const flags = commands.filter((c) => c.closed && c.fill);
+  assert.deepEqual(
+    flags.map((c) => c.points[0].x),
+    [490, 706],
+  );
+  const glass = commands.filter((c) => c.closed && !c.fill);
+  assert.equal(glass.length, 2);
+  assert.ok(
+    glass.every(
+      (c) =>
+        c.points.length === 3 && c.points.every((q) => q.x > 490 && q.x < 706),
+    ),
+  );
+  assert.deepEqual(glass[0].points[2], glass[1].points[2]);
+  assert.ok(
+    glass[0].points[0].y < glass[0].points[2].y &&
+      glass[1].points[0].y > glass[1].points[2].y,
+  );
+  const a = { x: 40, y: 10, width: 300, height: 200 };
+  const shared = await runWork(works[9], { targets: [a, { ...a, x: 200 }] });
+  assert.equal(shared.commands.filter((c) => c.closed && !c.fill).length, 0);
+  const [l, r] = shared.commands.slice(-2).map((c) => c.points);
+  assert.ok(l[0].x >= 200 && l[0].x < r[0].x && r[0].x <= 340);
+  close(l[0].x, l[1].x);
+  close(r[0].x, r[1].x);
+  close(l[0].y, r[0].y);
+});
+
+test("Every work responds to its gesture, including pen handles, closure and coincident points", async () => {
+  for (const work of works) {
+    const original = await runWork(work);
+    const box = { x: 90, y: 90, width: 90, height: 600 };
+    const variant = {
+      box: { box },
+      pen: straight,
+      pair: { targets: [box, box] },
+    }[work.kind];
+    const changed = await runWork(work, variant);
+    assert.notDeepEqual(changed, original, work.id);
+    if (work.kind === "pen") {
+      const curve = {
+        points: [{ ...straight.points[0], outDy: 350 }, straight.points[1]],
+        closed: false,
+      };
+      const bent = await runWork(work, curve);
+      const type = work === works[6] ? "ellipse" : "path";
+      const marks = (drawing) =>
+        drawing.commands.filter((c) => c.type === type);
+      assert.notDeepEqual(marks(bent), marks(changed));
+      assert.notDeepEqual(
+        await runWork(work, { ...curve, closed: true }),
+        bent,
+      );
+      const same = { x: 90, y: 90 };
+      await runWork(work, { points: [same, same], closed: false });
+    }
+  }
+});

@@ -1,0 +1,643 @@
+import type { Work } from "./types.js";
+
+export const works = [
+  {
+    id: "pg-time-gantt-links",
+    name: "Production milestones",
+    ja: "制作工程と節目",
+    kind: "box",
+    palette: "Lagoon",
+    count: 5,
+    useEn:
+      "Plan a mock production. Drag out the schedule and vary Count to link more stages before the final diamond.",
+    useJa:
+      "制作進行の仮工程表。枠を広げ、本数で工程を増やすと、最後の菱形まで折線がつながります。",
+    draw: function draw(p, g) {
+      const { x, y, width: w, height: h } = g.box;
+      const n = Math.min(10, g.count),
+        step = (w * 0.9) / n,
+        row = h / n;
+      const r = Math.min(step * 0.28, row * 0.25, w * 0.045);
+      const bar = Math.min(row * 0.46, step * 0.55);
+      for (let i = 0; i < n; i++) {
+        const left = x + i * step,
+          cy = y + (i + 0.5) * row;
+        const width = step * (i % 2 ? 0.59 : 0.78);
+        const ink = p.color(i / (n - 1));
+        p.rect(
+          { x: left, y: cy - bar / 2, width, height: bar },
+          { stroke: 0, fill: ink, radius: bar * 0.12 },
+        );
+        const end = left + width,
+          next = left + step;
+        const bend = (end + next) / 2;
+        const stroke = Math.min(step, row) * 0.065;
+        if (i < n - 1) {
+          p.path(
+            [
+              { x: end, y: cy },
+              { x: bend, y: cy },
+              { x: bend, y: cy + row },
+              { x: next, y: cy + row },
+            ],
+            { ink, stroke },
+          );
+        } else {
+          p.line({ x: end, y: cy }, { x: next + r * 0.1, y: cy }, { stroke });
+          const center = next + r * 1.1;
+          p.path(
+            [
+              { x: center - r, y: cy },
+              { x: center, y: cy - r },
+              { x: center + r, y: cy },
+              { x: center, y: cy + r },
+            ],
+            { closed: true, stroke },
+          );
+        }
+      }
+    },
+  },
+  {
+    id: "pg-time-focus-blocks",
+    name: "Focus and break dial",
+    ja: "集中と休憩の時計",
+    kind: "box",
+    palette: "Citrus",
+    count: 5,
+    useEn:
+      "Pace a study session. Drag a dial and change Count to divide it into focus arcs and short breaks ending at twin ticks.",
+    useJa:
+      "学習の時間配分を決める時計。枠を描き、本数で集中の弧と休憩の隙間を分けます。二重目盛が一周の終わりです。",
+    draw: function draw(p, g) {
+      const b = g.box,
+        r = Math.min(b.width, b.height) * 0.39;
+      const n = Math.min(g.count, 16),
+        step = (2 * Math.PI) / n;
+      function point(angle = 0, scale = 1) {
+        return {
+          x: b.x + b.width / 2 + r * scale * Math.sin(angle),
+          y: b.y + b.height / 2 - r * scale * Math.cos(angle),
+        };
+      }
+      for (let i = 0; i < n; i++) {
+        const start = (i + 0.12) * step,
+          span = 0.76 * step;
+        const segments = Math.ceil(span / (Math.PI / 2));
+        const k = ((4 * r) / 3) * Math.tan(span / segments / 4);
+        const arc = Array.from({ length: segments + 1 }, (_, j) => {
+          const a = start + (span * j) / segments;
+          const dx = k * Math.cos(a),
+            dy = k * Math.sin(a);
+          return { ...point(a), inDx: -dx, inDy: -dy, outDx: dx, outDy: dy };
+        });
+        p.path(arc, {
+          ink: p.color(i / (n - 1)),
+          stroke: r * 0.21,
+          lineCap: "butt",
+        });
+      }
+      for (const sign of [-1, 1]) {
+        const a = sign * Math.min(0.045, step * 0.045);
+        p.line(point(a, 0.72), point(a, 1.2), {
+          stroke: r * Math.min(0.036, step * 0.038),
+        });
+      }
+    },
+  },
+  {
+    id: "pg-time-year-wheel",
+    name: "Seasonal workload",
+    ja: "四季と繁忙期",
+    kind: "box",
+    palette: "Iris",
+    count: 4,
+    useEn:
+      "Sketch a sample year for a shop. Size the wheel by dragging and set the peak bracket in months with Count, up to eleven.",
+    useJa:
+      "お店の年間計画例。ドラッグで季節の輪を描き、本数で外側の繁忙期を月単位で最長11か月まで伸ばせます。",
+    draw: function draw(p, g) {
+      const b = g.box,
+        r = Math.min(b.width, b.height) * 0.47;
+      const point = (month = 0, f = 1) => ({
+        x: b.x + b.width / 2 + r * f * Math.sin((month * Math.PI) / 6),
+        y: b.y + b.height / 2 - r * f * Math.cos((month * Math.PI) / 6),
+      });
+      for (let i = 0; i < 4; i++) {
+        const edge = Array.from(
+          { length: 25 },
+          (_, j) => i * 3 + 0.08 + (j * 2.84) / 24,
+        );
+        p.path(
+          [
+            ...edge.map((m) => point(m, 0.79)),
+            ...edge.reverse().map((m) => point(m, 0.57)),
+          ],
+          { fill: p.color(i / 3), stroke: 0, closed: true },
+        );
+      }
+      for (let i = 0; i < 12; i++)
+        p.circle(point(i + 0.5, 0.44), r * 0.045, {
+          fill: p.color(Math.floor(i / 3) / 3),
+          stroke: 0,
+        });
+      const n = Math.min(11, g.count);
+      const arc = Array.from({ length: n * 8 + 1 }, (_, j) =>
+        point(10 + j / 8),
+      );
+      p.path([point(10, 0.87), ...arc, point(10 + n, 0.87)], {
+        stroke: r * 0.043,
+        lineJoin: "round",
+      });
+    },
+  },
+  {
+    id: "pg-time-shift-overlap",
+    name: "Three-shift handovers",
+    ja: "三交替の引継ぎ",
+    kind: "box",
+    palette: "Lagoon",
+    count: 2,
+    useEn:
+      "Draft a sample rota. Drag a 24-hour grid and set two to four hours of handover with Count. Only shared hours are hatched.",
+    useJa:
+      "三交替の勤務例。枠を一日として描き、本数で引継ぎ時間を変えると、重なる時間だけ斜線が広がります。",
+    draw: function draw(p, g) {
+      const { x, y, width: w, height: h } = g.box;
+      const hour = w / 24,
+        row = h / 3,
+        stroke = Math.min(hour * 0.19, row * 0.05);
+      const overlap = Math.min(4, g.count);
+      for (const i of [0, 24]) {
+        p.line(
+          { x: x + i * hour, y },
+          { x: x + i * hour, y: y + h },
+          { stroke },
+        );
+      }
+      for (let i = 0; i < 3; i++) {
+        const start = 4 + 8 * i,
+          end = start + 8 + overlap;
+        const top = y + row * (i + 0.17),
+          height = row * 0.66;
+        const ink = p.color(i * 0.36);
+        for (const day of [0, 24]) {
+          const a = Math.max(day, start),
+            z = Math.min(day + 24, end);
+          if (z <= a) continue;
+          p.rect(
+            { x: x + (a - day) * hour, y: top, width: (z - a) * hour, height },
+            { ink, stroke, fill: ink, opacity: 0.28 },
+          );
+          p.rect(
+            { x: x + (a - day) * hour, y: top, width: (z - a) * hour, height },
+            { ink, stroke },
+          );
+        }
+        for (const handover of [start % 24, (start + 8) % 24]) {
+          const m = overlap * 2;
+          for (let j = 0; j < m; j++) {
+            const left = x + hour * (handover + j / 2);
+            p.line(
+              { x: left, y: top + height },
+              { x: left + hour / 2, y: top },
+              { ink, stroke: stroke * 0.78 },
+            );
+          }
+        }
+      }
+    },
+  },
+  {
+    id: "pg-time-sprint-board",
+    name: "One card over limit",
+    ja: "進行中の上限超過",
+    kind: "box",
+    palette: "Citrus",
+    count: 3,
+    useEn:
+      "Review a sample sprint. Drag out three columns and change the work limit with Count. One extra card floats above the middle stack.",
+    useJa:
+      "チームの進捗確認例。枠を描き、本数で進行中の上限を変えると、未着手と完了の間で超過分の一枚が浮きます。",
+    draw: function draw(p, g) {
+      const { x, y, width: w, height: h } = g.box;
+      const col = w / 3,
+        n = Math.min(6, g.count),
+        row = (0.72 * h) / n;
+      const stroke = Math.min(row * 0.061, col * 0.027);
+      for (const i of [1, 2])
+        p.line(
+          { x: x + i * col, y: y + 0.25 * h },
+          { x: x + i * col, y: y + h },
+          { stroke, opacity: 0.5 },
+        );
+      for (let i = 0; i < 3; i++) {
+        const left = x + (i + 0.09) * col,
+          ink = p.color(i * 0.34);
+        const cards = i === 0 ? n - 1 : i === 1 ? n : Math.ceil(n / 2);
+        for (let j = 0; j < cards; j++) {
+          const top = y + h - row * (j + 1);
+          const box = {
+            x: left,
+            y: top,
+            width: 0.82 * col,
+            height: row * 0.81,
+          };
+          p.rect(box, { ink, stroke, radius: stroke * 1.5 });
+          const mid = top + 0.4 * row;
+          if (i === 1)
+            p.rect(
+              {
+                x: left + 0.07 * col,
+                y: mid - 0.07 * row,
+                width: 0.4 * col,
+                height: 0.14 * row,
+              },
+              { fill: ink, stroke: 0 },
+            );
+          if (i === 2)
+            p.path(
+              [
+                { x: left + 0.27 * col, y: mid },
+                { x: left + 0.37 * col, y: mid + 0.16 * row },
+                { x: left + 0.57 * col, y: mid - 0.17 * row },
+              ],
+              { ink, stroke: stroke * 1.4 },
+            );
+        }
+      }
+      for (let j = 0; j < 5; j++) {
+        const a = x + (1.06 + 0.18 * j) * col;
+        p.line(
+          { x: a, y: y + 0.225 * h },
+          { x: a + col * 0.115, y: y + 0.225 * h },
+          { stroke },
+        );
+      }
+      const a = x + 1.075 * col;
+      p.path(
+        [
+          { x: a, y: y + 0.05 * h },
+          { x: a + col * 0.82, y },
+          { x: a + col * 0.85, y: y + 0.13 * h },
+          { x: a + col * 0.03, y: y + 0.18 * h },
+        ],
+        { closed: true, fill: p.color(0.48), stroke: 0 },
+      );
+    },
+  },
+  {
+    id: "pg-time-exposure-sheet",
+    name: "Key frames and holds",
+    ja: "原画と止めのタイムシート",
+    kind: "box",
+    palette: "Milk",
+    count: 4,
+    useEn:
+      "Block out a sample shot. Drag a timing sheet and vary the drawing columns with Count. Read down from each key circle to its stop bar.",
+    useJa:
+      "作画用のコマ割り例。ドラッグで表を描き、本数で作画列を増減します。原画の丸から下の横棒までが保持区間です。",
+    draw: function draw(p, g) {
+      const { x, y, width: w, height: h } = g.box;
+      const n = Math.min(g.count, 8),
+        col = (w * 0.9) / n,
+        frame = h / 16;
+      const r = Math.min(frame * 0.42, col * 0.14),
+        stroke = r * 0.46;
+      const axis = x + 0.05 * w;
+      p.line({ x: axis, y }, { x: axis, y: y + h }, { stroke });
+      for (let j = 0; j <= 16; j++) {
+        const a = y + frame * j;
+        p.line(
+          { x: axis - (j % 4 ? 0.017 : 0.045) * w, y: a },
+          { x: axis, y: a },
+          { stroke },
+        );
+        if (j % 4 === 0)
+          p.line(
+            { x: x + 0.1 * w, y: a },
+            { x: x + w, y: a },
+            { stroke: stroke * 0.6, opacity: 0.45 },
+          );
+      }
+      for (let i = 0; i <= n; i++) {
+        const left = x + 0.1 * w + col * i;
+        p.line(
+          { x: left, y },
+          { x: left, y: y + h },
+          { stroke: stroke * 0.57, opacity: 0.52 },
+        );
+        if (i === n) break;
+        const mid = left + col * 0.5;
+        for (let j = i % 3; j <= 13;) {
+          const end = Math.min(16, j + 3 + ((i + j) % 4));
+          const key = y + (j + 0.55) * frame,
+            stop = y + (end - 0.35) * frame;
+          const ink = p.color(i / (n - 1));
+          p.circle({ x: mid, y: key }, r, { stroke, ink });
+          p.line({ x: mid, y: key + r }, { x: mid, y: stop }, { stroke, ink });
+          p.line(
+            { x: mid - 1.6 * r, y: stop },
+            { x: mid + 1.6 * r, y: stop },
+            { stroke, ink },
+          );
+          j = end;
+        }
+      }
+    },
+  },
+  {
+    id: "pg-time-motion-spacing",
+    name: "In-between spacing",
+    ja: "中割りの加速比較",
+    kind: "pen",
+    palette: "Iris",
+    count: 8,
+    useEn:
+      "Compare animation timing on a sample move. Bend a path and set the steps with Count. Open rings travel evenly, solid dots accelerate.",
+    useJa:
+      "動画の中割りの模式図。ペンで経路を曲げ、本数で分割します。白抜きは等速、塗りは加速で、始終点を共有します。",
+    draw: function draw(p, g) {
+      const path = g.points.filter(
+        (_, i) =>
+          i % Math.ceil(g.points.length / 64) === 0 ||
+          i === g.points.length - 1,
+      );
+      const first = path[0] ?? { x: 0, y: 0 };
+      const samples = [{ x: first.x, y: first.y, d: 0 }];
+      let last = first,
+        length = 0;
+      // Measure the curve first so the rings stay equally spaced even on slow bends.
+      const steps = Math.min(72, Math.ceil(512 / path.length));
+      for (const [i, a] of path.entries()) {
+        const b = path[i + 1] ?? first;
+        if (i === path.length - 1 && !g.closed) break;
+        for (let j = 1; j <= steps; j++) {
+          const t = j / steps,
+            u = 1 - t;
+          const blend = t * t * (3 - 2 * t);
+          const x =
+            p.mix(a.x, b.x, blend) +
+            3 * t * u * (u * (a.outDx ?? 0) + t * (b.inDx ?? 0));
+          const y =
+            p.mix(a.y, b.y, blend) +
+            3 * t * u * (u * (a.outDy ?? 0) + t * (b.inDy ?? 0));
+          length += Math.hypot(x - last.x, y - last.y);
+          samples.push({ x, y, d: length });
+          last = { x, y };
+        }
+      }
+      function at(t = 0) {
+        const d = t * length;
+        const i = samples.findIndex((s) => s.d >= d);
+        const b = samples[i];
+        const a = samples[i - 1];
+        if (!a || !b) return b ?? last;
+        const k = (d - a.d) / (b.d - a.d || 1);
+        return { x: p.mix(a.x, b.x, k), y: p.mix(a.y, b.y, k) };
+      }
+      const n = Math.min(24, g.count, Math.max(2, Math.floor(length / 28)));
+      const r = Math.max(2, Math.min(25, (length / n) * 0.17));
+      p.path(path, { closed: g.closed, stroke: 0.16 * r, opacity: 0.55 });
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        p.circle(at(t), r, { stroke: 0.24 * r });
+        const accelerated = t - 0.36 * t * (1 - t);
+        p.circle(at(accelerated), 0.53 * r, { fill: p.color(0.95), stroke: 0 });
+      }
+    },
+  },
+  {
+    id: "pg-time-rest-intervals",
+    name: "Walking breaks",
+    ja: "散歩と休止の記録",
+    kind: "pen",
+    palette: "Lagoon",
+    count: 7,
+    useEn:
+      "Map an imaginary walk. Click at each rest and drag for bends. Twin rings mark stops, and Count divides each leg into short bands.",
+    useJa:
+      "散歩の記録例。休止地点を打ち、ドラッグで道を曲げます。休止は二重の輪、本数で歩いた区間の帯を分けます。",
+    draw: function draw(p, g) {
+      const path = g.points.filter(
+        (_, i) =>
+          i % Math.ceil(g.points.length / 16) === 0 ||
+          i === g.points.length - 1,
+      );
+      const first = path[0] ?? { x: 0, y: 0 };
+      const n = Math.min(g.count, 12, Math.floor(150 / path.length));
+      let r = 42;
+      for (const [i, a] of path.entries()) {
+        if (i === path.length - 1 && !g.closed) break;
+        const b = path[i + 1] ?? first;
+        const distance = Math.hypot(b.x - a.x, b.y - a.y);
+        if (distance > 0) r = Math.min(r, distance * 0.12);
+      }
+      r = Math.max(1.5, r);
+      for (const [i, a] of path.entries()) {
+        if (i === path.length - 1 && !g.closed) break;
+        const b = path[i + 1] ?? first;
+        function point(t = 0) {
+          const u = 1 - t,
+            f = t * t * (3 - 2 * t);
+          return {
+            x:
+              p.mix(a.x, b.x, f) +
+              3 * t * u * (u * (a.outDx ?? 0) + t * (b.inDx ?? 0)),
+            y:
+              p.mix(a.y, b.y, f) +
+              3 * t * u * (u * (a.outDy ?? 0) + t * (b.inDy ?? 0)),
+          };
+        }
+        for (let j = 0; j < n; j++) {
+          const band = Array.from({ length: 9 }, (_, k) =>
+            point((j + 0.09 + (0.82 * k) / 8) / n),
+          );
+          const visible = band.filter(
+            (q) =>
+              Math.hypot(q.x - a.x, q.y - a.y) > r * 1.29 &&
+              Math.hypot(q.x - b.x, q.y - b.y) > r * 1.29,
+          );
+          if (visible.length > 1) {
+            p.path(visible, {
+              ink: p.color(0.22 + (0.56 * j) / n),
+              stroke: r * 0.48,
+              lineCap: "butt",
+            });
+          }
+        }
+      }
+      for (const a of path) {
+        p.circle(a, r, { stroke: r * 0.16 });
+        p.circle(a, r * 0.48, { stroke: r * 0.2, ink: p.color(0.35) });
+      }
+    },
+  },
+  {
+    id: "pg-time-timezone-bands",
+    name: "Shared working hours",
+    ja: "二地点の共通稼働時間",
+    kind: "pair",
+    palette: "Iris",
+    count: 10,
+    useEn:
+      "Plan a mock call across time zones. Pick two layers. Position sets start time, Count sets duration and brackets mark shared hours.",
+    useJa:
+      "時差のある拠点の会議例。二層の横位置で始業、本数で勤務時間を変えます。共通時間の括弧は日界で分かれます。",
+    draw: function draw(p, g) {
+      const [a, b] = g.targets;
+      const start = (x = 0) => 16 + Math.floor((10 * x) / g.width);
+      const span = Math.min(18, g.count);
+      const active = (hour = 0, x = 0) =>
+        (((hour - start(x)) % 24) + 24) % 24 < span;
+      const shared = (hour = 0) => active(hour, a.x) && active(hour, b.x);
+      const stacked = a.y + a.height > b.y && b.y + b.height > a.y;
+      for (const [i, box] of g.targets.entries()) {
+        const { x, y, width: w, height: h } = box;
+        const hour = w / 24,
+          mid = y + (stacked ? (i ? 0.71 : 0.29) : 0.5) * h;
+        const size = Math.min(h * 0.36, w * 0.32),
+          stroke = Math.min(hour * 0.29, size * 0.055);
+        const ink = p.color(i * 0.94);
+        p.line(
+          { x, y: mid },
+          { x: x + w, y: mid },
+          { ink, stroke, opacity: 0.5 },
+        );
+        for (let j = 0; j <= 24; j++) {
+          const dy = size * (j % 6 ? 0.045 : 0.135);
+          p.line(
+            { x: x + j * hour, y: mid - dy },
+            { x: x + j * hour, y: mid + dy },
+            { ink, stroke: stroke * 0.65 },
+          );
+        }
+        // Cut both the shift and its bracket at the edges of this 24-hour ruler.
+        for (const bracket of [false, true]) {
+          let left = -1;
+          for (let j = 0; j <= 24; j++) {
+            if (j < 24 && (bracket ? shared(j) : active(j, x))) {
+              if (left < 0) left = j;
+            } else if (left >= 0) {
+              const x1 = x + left * hour,
+                x2 = x + j * hour;
+              if (bracket) {
+                const d = (i ? -1 : 1) * size;
+                p.path(
+                  [
+                    { x: x1, y: mid + d * 0.32 },
+                    { x: x1, y: mid + d * 0.58 },
+                    { x: x2, y: mid + d * 0.58 },
+                    { x: x2, y: mid + d * 0.32 },
+                  ],
+                  { ink: p.color(0.66), stroke: stroke * 1.4 },
+                );
+              } else {
+                p.rect(
+                  {
+                    x: x1,
+                    y: mid - size * 0.21,
+                    width: x2 - x1,
+                    height: size * 0.42,
+                  },
+                  { fill: ink, stroke: 0 },
+                );
+              }
+              left = -1;
+            }
+          }
+        }
+      }
+    },
+  },
+  {
+    id: "pg-time-relay-baton",
+    name: "Handoff window",
+    ja: "工程の受け渡し",
+    kind: "pair",
+    palette: "Citrus",
+    count: 2,
+    useEn:
+      "Check a sample handoff. Pick A then B. An hourglass marks a wait between flags. Overlap along the time axis gives parallel bars.",
+    useJa:
+      "チーム間の引継ぎ例。A、B の順に層を選びます。二つの旗の間は待機の砂時計、横に重なると同時作業の二本線になります。",
+    draw: function draw(p, g) {
+      const [a, b] = g.targets;
+      const forward = b.x + b.width / 2 >= a.x + a.width / 2;
+      const from = forward ? a.x + a.width : a.x,
+        to = forward ? b.x : b.x + b.width;
+      const gap = (to - from) * (forward ? 1 : -1);
+      const r = Math.max(
+        0.25,
+        Math.min(a.width, b.width, a.height, b.height) * 0.14,
+      );
+      const upper = a.y + a.height * 0.32,
+        lower = b.y + b.height * 0.68;
+      const mid = (from + to) / 2,
+        y = (upper + lower) / 2;
+      for (const [i, box] of g.targets.entries()) {
+        const x = i ? to : from,
+          cy = i ? lower : upper;
+        const ink = p.color(i * 0.67);
+        const dir = (i ? 1 : -1) * (forward ? 1 : -1);
+        const dy = (i ? 1 : -1) * r;
+        p.rect(
+          { x: box.x, y: cy - r * 0.3, width: box.width, height: r * 0.6 },
+          { fill: ink, stroke: 0, radius: r * 0.12 },
+        );
+        p.line({ x, y: cy }, { x, y: cy + dy * 2 }, { ink, stroke: r * 0.14 });
+        p.path(
+          [
+            { x, y: cy + dy * 2 },
+            { x: x + dir * r * 1.24, y: cy + dy * 1.48 },
+            { x, y: cy + dy },
+          ],
+          { fill: ink, stroke: 0, closed: true },
+        );
+      }
+      const size = gap > 0 ? Math.min(r, gap * 0.35) : r;
+      const stroke = Math.min(size * 0.15, r * 0.14);
+      if (gap > 0) {
+        p.path(
+          [
+            { x: from, y: upper },
+            { x: from, y },
+            { x: mid - size, y },
+          ],
+          { stroke },
+        );
+        p.path(
+          [
+            { x: to, y: lower },
+            { x: to, y },
+            { x: mid + size, y },
+          ],
+          { stroke, ink: p.color(0.67) },
+        );
+        for (const sign of [-1, 1]) {
+          p.path(
+            [
+              { x: mid - size * 0.76, y: y + sign * size },
+              { x: mid + size * 0.76, y: y + sign * size },
+              { x: mid, y },
+            ],
+            { closed: true, stroke, ink: p.color(0.32) },
+          );
+        }
+      } else if (gap === 0) {
+        p.line({ x: mid, y: upper }, { x: mid, y: lower }, { stroke });
+      } else {
+        const left = Math.max(a.x, b.x),
+          right = Math.min(a.x + a.width, b.x + b.width);
+        const center = (left + right) / 2;
+        for (const sign of [-1, 1]) {
+          p.line(
+            { x: center + sign * r * 0.33, y: y - r * 0.69 },
+            { x: center + sign * r * 0.33, y: y + r * 0.69 },
+            { stroke: r * 0.29, ink: p.color(0.33) },
+          );
+        }
+      }
+    },
+  },
+] satisfies readonly Work[];
