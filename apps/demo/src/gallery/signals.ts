@@ -308,9 +308,9 @@ export const works = [
     palette: "Citrus",
     count: 12,
     useEn:
-      "For trigger practice, bend a test trace across the midline. Triangles track up to 24 crossings on a curve sampled at up to 256 anchors.",
+      "For trigger practice, bend a test trace across the midline. Triangles mark the first 24 crossings. Dense traces keep those segments within 256 anchors.",
     useJa:
-      "トリガーの練習用。模擬波形を曲げると、中央線を横切る位置に上下の三角が移動します。最大256点に間引いた曲線の先頭24交点を表示します。",
+      "トリガーの練習用。模擬波形を曲げると、中央線を横切る先頭24か所に上下の三角が移動します。その区間を残して最大256点で波形を描きます。",
     draw: function draw(p, g) {
       const level = g.height / 2;
       p.line(
@@ -318,51 +318,39 @@ export const works = [
         { x: g.width, y: level },
         { stroke: 8, ink: p.color(0.32) },
       );
-      // Keep both endpoints and bound work on very dense input. Locate
-      // crossings on exactly the curve that is shown.
-      const points = [];
-      const last = g.points.length - 1;
-      const steps = Math.min(255, last);
-      for (let i = 0; i <= steps; i++) {
-        const point = g.points[Math.round((i * last) / steps)];
-        if (point) points.push(point);
-      }
-      p.path(points, { closed: g.closed, stroke: 10 });
-      let left = 24;
-      const rising = p.color(0.65),
-        falling = p.color(1);
-      const mark = (x = 0, to = 0) => {
-        const dir = to < 0 ? -1 : 1;
-        const ink = dir < 0 ? rising : falling;
-        p.path(
-          [
-            { x, y: level + dir * 19 },
-            { x: x - 16, y: level - dir * 12 },
-            { x: x + 16, y: level - dir * 12 },
-          ],
-          { closed: true, stroke: 2, fill: ink, ink },
-        );
-        left--;
-      };
+      // Find crossings on the original trace, before simplifying any span.
+      const points = g.points;
+      const last = points.length - 1;
+      const crossings = [];
+      const keep = new Set([0, last]);
       let prior = 0;
-      for (const [i, a] of points.entries()) {
-        if (left <= 0) break;
-        const b = points[i + 1] ?? (g.closed ? points[0] : undefined);
-        if (!b) break;
+      if (g.closed && points[0]?.y === level) {
+        // Look back through a possible run of points on the threshold.
+        for (let j = last; j >= 0 && !prior; j--) {
+          const a = points[j],
+            b = points[j + 1] ?? points[0];
+          if (a && b)
+            prior = b.inDy || a.y - level + (a.outDy ?? 0) || a.y - level;
+        }
+      }
+      for (let i = 0; i <= last && crossings.length < 24; i++) {
+        const a = points[i],
+          b = points[i + 1] ?? (g.closed ? points[0] : undefined);
+        if (!a || !b) break;
         const y0 = a.y - level,
-          y1 = y0 + (a.outDy ?? 0);
-        const y3 = b.y - level,
+          y3 = b.y - level;
+        if (y0 === 0 && keep.size < 96) keep.add(i);
+        // Skip the root search if all four control points lie on one side.
+        const y1 = y0 + (a.outDy ?? 0),
           y2 = y3 + (b.inDy ?? 0);
-        if (i === 0 && g.closed) {
-          const tail = points.at(-1);
-          if (tail)
-            prior =
-              a.inDy || tail.y - level + (tail.outDy ?? 0) || tail.y - level;
+        if (y0 * y3 > 0 && y0 * y1 > 0 && y0 * y2 > 0) {
+          prior = y0;
+          continue;
         }
         // Straight segments need no root search.
         if (!a.outDx && !a.outDy && !b.inDx && !b.inDy) {
           if ((y0 || prior) * y3 < 0) {
-            mark(p.mix(a.x, b.x, y0 / (y0 - y3)), y3);
+            crossings.push({ i, x: p.mix(a.x, b.x, y0 / (y0 - y3)), to: y3 });
           }
           prior = y0 || prior;
           continue;
@@ -395,7 +383,11 @@ export const works = [
             Number.EPSILON *
             (Math.abs(A) + 1.5 * Math.abs(B) + 3 * Math.abs(C) + Math.abs(y0));
           const to = high !== 1 && Math.abs(value) <= roundoff ? 0 : value;
-          if ((from || prior) * to < 0 && left > 0) {
+          if (to === 0 && keep.size < 96) {
+            keep.add(i);
+            keep.add(i === last ? 0 : i + 1);
+          }
+          if ((from || prior) * to < 0 && crossings.length < 24) {
             let l = low,
               r = high;
             if (from !== 0) {
@@ -412,12 +404,75 @@ export const works = [
               3 * u * u * t * (a.x + (a.outDx ?? 0)) +
               3 * u * t * t * (b.x + (b.inDx ?? 0)) +
               t * t * t * b.x;
-            mark(x, to);
+            crossings.push({ i, x, to });
           }
           prior = from || prior;
           low = high;
           from = to;
         }
+      }
+      if (points.length <= 256) {
+        p.path(points, { closed: g.closed, stroke: 10 });
+      } else {
+        // At most 97 contact/end anchors plus four per marked crossing.
+        // Include both sides of a crossing at a knot or at the closing seam.
+        for (const { i } of crossings) {
+          for (let j = i - 1; j <= i + 2; j++) {
+            if (g.closed) keep.add((j + points.length) % points.length);
+            else if (j >= 0 && j <= last) keep.add(j);
+          }
+        }
+        // Allocate the remaining slots by gap size. Only visit selected
+        // anchors again, even if the input has thousands of points.
+        let slots = 256 - keep.size,
+          free = points.length - keep.size;
+        const selected = [];
+        let start = 0;
+        for (const end of [...keep].sort((a, b) => a - b)) {
+          const gap = end - start;
+          const fill = free ? Math.round((gap * slots) / free) : 0;
+          for (let k = 1; k <= fill; k++) {
+            selected.push(start - 1 + Math.round((k * (gap + 1)) / (fill + 1)));
+          }
+          selected.push(end);
+          slots -= fill;
+          free -= gap;
+          start = end + 1;
+        }
+        const reduced = [];
+        for (const [j, i] of selected.entries()) {
+          const a = points[i];
+          if (!a) continue;
+          // A shortcut is a chord. Handles belong to their original span.
+          const cutIn =
+            (a.inDx || a.inDy) && i > 0 && selected[j - 1] !== i - 1;
+          const cutOut =
+            (a.outDx || a.outDy) && i < last && selected[j + 1] !== i + 1;
+          reduced.push(
+            cutIn || cutOut
+              ? {
+                  ...a,
+                  ...(cutIn ? { inDx: 0, inDy: 0 } : {}),
+                  ...(cutOut ? { outDx: 0, outDy: 0 } : {}),
+                }
+              : a,
+          );
+        }
+        p.path(reduced, { closed: g.closed, stroke: 10 });
+      }
+      const rising = p.color(0.65),
+        falling = p.color(1);
+      for (const { x, to } of crossings) {
+        const dir = to < 0 ? -1 : 1;
+        const ink = dir < 0 ? rising : falling;
+        p.path(
+          [
+            { x, y: level + dir * 19 },
+            { x: x - 16, y: level - dir * 12 },
+            { x: x + 16, y: level - dir * 12 },
+          ],
+          { closed: true, stroke: 2, fill: ink, ink },
+        );
       }
     },
   },

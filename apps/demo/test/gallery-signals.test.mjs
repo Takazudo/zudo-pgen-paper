@@ -349,6 +349,14 @@ test("dense traces keep both endpoints and reserve space for the guide and trian
     same(lines[1].at(-1), points[length - 1]);
     assert.equal(lines.length, 26);
     assert.ok(lines.flat().length <= 4000);
+    // Each ramp crosses at index 200. The reset crosses between 299 and 300.
+    for (let i = 0; i < 12; i++) {
+      const offset = i * 300;
+      same(lines[2 + 2 * i][0], { x: points[offset + 200].x, y: 419 });
+      const a = points[offset + 299],
+        b = points[offset + 300];
+      same(lines[3 + 2 * i][0], { x: a.x + ((b.x - a.x) * 99) / 299, y: 381 });
+    }
   }
 });
 
@@ -388,4 +396,81 @@ test("zero-speed knots follow the vertical or oblique trace in traversal order",
   });
   same(delta(...commands[1].points), { x: 224, y: 0 });
   same(delta(...commands[2].points), { x: 0, y: 62 });
+});
+
+test("appending a flat tail cannot erase a one-anchor peak", async () => {
+  for (const length of [256, 257]) {
+    const points = Array.from({ length }, (_, i) => ({
+      x:
+        i === 0
+          ? 50
+          : i < 128
+            ? 120 + 2 * i
+            : i === 128
+              ? 550
+              : 750 + 2 * (i - 129),
+      y: i === 128 ? 240 : 560,
+    }));
+    const { commands } = await runWork(works[6], { points, closed: false });
+    assert.equal(commands.length, 4);
+    const path = commands[1].points;
+    const peak = path.findIndex((p) => p.y === 240);
+    assert.ok(peak > 0);
+    for (let i = -1; i <= 1; i++) same(path[peak + i], points[128 + i]);
+    same(commands[2].points[0], { x: 462, y: 381 });
+    same(commands[3].points[0], { x: 650, y: 419 });
+  }
+});
+
+test("a short burst retains its first 24 crossings in pen order", async () => {
+  const points = Array.from({ length: 600 }, (_, i) => ({
+    x: 2 * i,
+    y: i >= 301 && i < 333 && i % 2 ? 240 : 560,
+  }));
+  const { commands } = await runWork(works[6], { points, closed: false });
+  const path = commands[1].points;
+  assert.equal(commands.length, 26);
+  const start = path.findIndex((p) => p.x === 600);
+  assert.ok(start >= 0);
+  for (let i = 0; i < 24; i++) {
+    same(path[start + i], points[300 + i]);
+    same(commands[2 + i].points[0], { x: 601 + 2 * i, y: i % 2 ? 419 : 381 });
+  }
+  same(path[start + 24], points[324]);
+});
+
+test("dense trace keeps a touching cubic and a tiny two-crossing cut", async () => {
+  for (const depth of [0, 0.0003]) {
+    const points = Array.from({ length: 513 }, (_, i) => ({
+      x: i < 256 ? 40 : 940,
+      y: 560,
+    }));
+    points[256] = { x: 100, y: 427 - depth, outDx: 110, outDy: -66 };
+    points[257] = { x: 430, y: 592 - depth, inDx: -110, inDy: -176 };
+    const { commands } = await runWork(works[6], { points, closed: false });
+    const path = commands[1].points;
+    const i = path.findIndex((p) => p.x === 100);
+    assert.ok(i >= 0);
+    assert.equal(path[i].outDy, -66);
+    assert.equal(path[i + 1].inDy, -176);
+    assert.equal(commands.length, depth ? 4 : 2);
+    if (depth) {
+      near(commands[2].points[0].x, 189.7);
+      near(commands[3].points[0].x, 190.3);
+    }
+  }
+});
+
+test("a dense closed trace keeps both sides of a crossing at its seam", async () => {
+  const points = Array.from({ length: 513 }, (_, i) => ({
+    x: 50 + i * 2,
+    y: i === 0 ? 400 : i === 1 ? 240 : 560,
+  }));
+  const { commands } = await runWork(works[6], { points, closed: true });
+  assert.equal(commands.length, 4);
+  assert.ok(commands[1].closed);
+  same(commands[1].points[1], points[1]);
+  same(commands[1].points.at(-1), points.at(-1));
+  same(commands[2].points[0], { x: 50, y: 381 });
+  same(commands[3].points[0], { x: 53, y: 419 });
 });
