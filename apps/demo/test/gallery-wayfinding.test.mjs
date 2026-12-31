@@ -235,6 +235,55 @@ check("hike-grade", async ({ usual, changed, draw }) => {
   assert.ok(distance(mid(...signs(bend)[0].points.slice(1)), corner) < 55);
 });
 
+test("trail benches break near ties in traversal order on both engines", async () => {
+  const work = works.find((w) => w.id === "pg-wayfinding-hike-grade");
+  const start = { x: 120, y: 520 },
+    bend = { x: 620, y: 340 },
+    end = { x: 980, y: 590 };
+  const repeated = [start, bend, bend, end];
+  const almostStraight = [start, { x: 420, y: 412.00000001 }, bend, end];
+  for (const overrides of [
+    { closed: true },
+    { points: repeated, closed: false },
+    { points: repeated, closed: true },
+    { points: almostStraight, closed: false },
+  ]) {
+    const guest = await runWork(work, undefined, overrides);
+    assert.deepEqual(await runWork(work, undefined, overrides), guest);
+    const route = guest.commands[0];
+    // Observe the bundled function's circle positions before serialization.
+    const host = [];
+    work.draw(
+      {
+        color: (t) => t,
+        line() {},
+        path() {},
+        circle(at, radius) {
+          if (radius === 44) host.push(at);
+        },
+      },
+      {
+        width: 1200,
+        height: 800,
+        points: route.points,
+        closed: overrides.closed,
+      },
+    );
+    const benches = rings(guest.commands)
+      .filter((c) => c.box.width === 88)
+      .map((c) => center(c.box));
+    assert.equal(benches.length, 2);
+    assert.equal(host.length, 2);
+    benches.forEach((q, i) => close(distance(q, host[i]), 0));
+    // The closing leg runs right to left. The open approach runs left to right.
+    const reverse = !overrides.points;
+    const from = reverse ? route.points.at(-1) : start;
+    assert.equal(benches[0].x > benches[1].x, reverse);
+    const firstGap = distance(from, benches[0]);
+    assert.ok(firstGap >= 180 && firstGap < 220);
+  }
+});
+
 check("bus-stops", async ({ draw }) => {
   // An unequal pair of legs distinguishes arc length from per-segment spacing.
   const start = { x: 100, y: 150 },

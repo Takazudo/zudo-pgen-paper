@@ -352,6 +352,7 @@ export const works = [
       if (!first || !end) return;
       p.path(route, { closed: g.closed, ink: p.color(0.3), stroke: 12 });
       // Compare incoming and outgoing directions over a short stretch of trail.
+      const length2 = (x = 0, y = 0) => x * x + y * y;
       const samples = [{ x: first.x, y: first.y }];
       const steps = Math.min(64, Math.ceil(640 / route.length));
       for (const [i, a] of route.entries()) {
@@ -367,7 +368,8 @@ export const works = [
           const x = cubic(a.x, b.x, a.outDx, b.inDx);
           const y = cubic(a.y, b.y, a.outDy, b.inDy);
           const prev = samples.at(-1) ?? first;
-          if (Math.hypot(x - prev.x, y - prev.y) >= 18) samples.push({ x, y });
+          if (length2(x - prev.x, y - prev.y) >= 18 * 18)
+            samples.push({ x, y });
         }
       }
       const turns = [];
@@ -379,16 +381,24 @@ export const works = [
           dy = m.y - a.y,
           ux = b.x - m.x,
           uy = b.y - m.y;
-        const scale = Math.hypot(dx, dy) * Math.hypot(ux, uy);
-        if (scale > 0) turns.push({ ...m, cos: (dx * ux + dy * uy) / scale });
+        // Signed squared cosine preserves turn order without host-specific hypot rounding.
+        const scale = length2(dx, dy) * length2(ux, uy);
+        if (!scale) continue;
+        const dot = dx * ux + dy * uy;
+        const score = (dot * Math.abs(dot)) / scale;
+        // Nearly straight runs tie. Prefer the first point along the route.
+        turns.push({ ...m, i, score, rank: Math.round(score * 1e10) });
       }
       const occupied = [first, end];
       for (const warning of [true, false]) {
-        turns.sort((a, b) => (warning ? a.cos - b.cos : b.cos - a.cos));
+        turns.sort(
+          (a, b) => (warning ? a.rank - b.rank : b.rank - a.rank) || a.i - b.i,
+        );
         let placed = 0;
         for (const m of turns) {
-          if (placed === 2 || (warning ? m.cos > 0.82 : m.cos < 0.98)) break;
-          if (occupied.some((a) => Math.hypot(a.x - m.x, a.y - m.y) < 180))
+          if (placed === 2) break;
+          if (warning ? m.score > 0.82 * 0.82 : m.score < 0.98 * 0.98) continue;
+          if (occupied.some((a) => length2(a.x - m.x, a.y - m.y) < 180 * 180))
             continue;
           occupied.push(m);
           placed++;
