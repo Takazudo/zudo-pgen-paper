@@ -427,12 +427,23 @@ export const works = [
           return [
             u ** 3 * v + 3 * u * u * t * m + 3 * u * t * t * h + t ** 3 * w,
             u * u * out + 2 * u * t * (h - m) - t * t * into,
+            u * (h - m - out) + t * (m - h - into),
           ];
         };
-        const [x = 0, dx = 0] = axis(a.x, a.outDx, b.x, b.inDx);
-        const [y = 0, dy = 0] = axis(a.y, a.outDy, b.y, b.inDy);
-        const length = Math.hypot(dx, dy);
-        const angle = length > 1e-6 ? Math.atan2(dy, dx) : 0;
+        const [x = 0, vx = 0, ax = 0] = axis(a.x, a.outDx, b.x, b.inDx);
+        const [y = 0, vy = 0, ay = 0] = axis(a.y, a.outDy, b.y, b.inDy);
+        // At zero speed, use the outgoing bend, or approach the catcher from behind.
+        let dx = vx,
+          dy = vy;
+        if (Math.hypot(dx, dy) <= 1e-6) {
+          dx = stop ? -ax : ax;
+          dy = stop ? -ay : ay;
+          if (Math.hypot(dx, dy) <= 1e-6) {
+            dx = b.x - a.x;
+            dy = b.y - a.y;
+          }
+        }
+        const angle = Math.hypot(dx, dy) > 1e-6 ? Math.atan2(dy, dx) : 0;
         const c = Math.cos(angle),
           s = Math.sin(angle);
         const at = (along = 0, across = 0) => ({

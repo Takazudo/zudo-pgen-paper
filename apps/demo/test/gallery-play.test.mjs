@@ -228,6 +228,7 @@ puzzle("marble-track", ([track, ...marks]) => {
       u * u * out + 2 * u * t * (y + into - x - out) - t * t * into;
     const x = tangent(a.x, a.outDx, b.x, b.inDx);
     const y = tangent(a.y, a.outDy, b.y, b.inDy);
+    assert.ok(Math.hypot(x, y) > 0 && Math.hypot(dx, dy) > 0);
     near(dx * x + dy * y, 0);
     const along = (v = 0, out = 0, w = 0, into = 0) =>
       u * u * u * v +
@@ -259,6 +260,60 @@ puzzle("marble-track", ([track, ...marks]) => {
   );
   assert.equal(marks.at(-2).points.length, 5);
   same(center(marks.at(-1)), track.points.at(-1));
+});
+
+test("marble gates use the line direction even at stationary Bézier knots", async () => {
+  const work = works.find((w) => w.id === "pg-play-marble-track");
+  const five = [150, 275, 400, 525, 650].map((y) => ({ x: 520, y }));
+  const three = five.filter((_, i) => i % 2 === 0);
+  for (const [points, count, closed] of [
+    [five, 6, false],
+    [three, 3, false],
+    [five.toReversed(), 6, false],
+    [[...three, { x: 220, y: 400 }], 6, true],
+  ]) {
+    const {
+      commands: [track, ...marks],
+    } = await runWork(work, { points, closed }, { count });
+    assert.equal(track.closed, closed);
+    const gates = marks.filter((m) => m.points?.length === 2);
+    assert.equal(gates.length, count);
+    // A straight segment's chord is independent of its cubic parameterization.
+    const edges = closed ? [...points, points[0]] : points;
+    function direction(k) {
+      const a = edges[k],
+        b = edges[k + 1];
+      const x = b.x - a.x,
+        y = b.y - a.y;
+      const length = Math.hypot(x, y);
+      assert.ok(length > 0);
+      return { x: x / length, y: y / length };
+    }
+    for (const [i, gate] of gates.entries()) {
+      const time = ((i + 0.5) * (edges.length - 1)) / count;
+      const k = Math.floor(time);
+      const { x, y } = direction(k);
+      const [p, q] = gate.points;
+      assert.ok(Math.hypot(q.x - p.x, q.y - p.y) > 0);
+      near((q.x - p.x) * x + (q.y - p.y) * y, 0);
+      if (Number.isInteger(time))
+        same({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }, edges[k]);
+    }
+    const [fork, arrow] = marks.filter((m) => m.points?.length === 3);
+    const [start, turn] = fork.points;
+    const mid = Math.floor(count / 2);
+    const d = direction(Math.floor(((mid + 0.5) * (edges.length - 1)) / count));
+    assert.ok((turn.x - start.x) * d.x + (turn.y - start.y) * d.y > 0);
+    assert.ok(arrow.closed);
+    const end = edges.at(-1);
+    const last = direction(edges.length - 2);
+    const bowl = marks.at(-2).points;
+    same(center(marks.at(-1)), end);
+    const dx = bowl[2].x - end.x,
+      dy = bowl[2].y - end.y;
+    near(dx * last.y - dy * last.x, 0);
+    assert.ok(dx * last.x + dy * last.y > 0);
+  }
 });
 
 puzzle("match-silhouette", (commands) => {
