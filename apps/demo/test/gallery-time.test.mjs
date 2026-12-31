@@ -331,6 +331,59 @@ test("Walking bands stay between concentric rest pairs and a closed walk adds th
   assert.equal(bands(closed.commands).length, forward.length * 2);
 });
 
+test("Dense walks keep the closing leg, paired stops and curved two-anchor bands", async () => {
+  const points = Array.from({ length: 16 }, (_, i) => ({
+    x: Math.round(600 + 360 * Math.cos((i * Math.PI) / 8)),
+    y: Math.round(400 + 285 * Math.sin((i * Math.PI) / 8)),
+    inDx: -55,
+    inDy: -50,
+    outDx: 55,
+    outDy: 50,
+  }));
+  const walk = { points, closed: true };
+  let previous = 0;
+  for (const [count, total] of [
+    [2, 32],
+    [7, 37],
+    [9, 39],
+    [64, 42],
+  ]) {
+    const { commands } = await runWork(works[7], walk, { count });
+    const stops = rings(commands);
+    const bands = commands.filter((c) => c.type === "path");
+    assert.equal(stops.length, points.length * 2);
+    assert.ok(bands.length > previous);
+    previous = bands.length;
+    assert.equal(bands.length, total);
+    for (const [i, a] of points.entries()) {
+      const b = points[(i + 1) % points.length];
+      const [outer, inner] = stops.slice(2 * i);
+      close(distance(center(outer), a), 0);
+      close(distance(center(inner), a), 0);
+      assert.ok(outer.box.width > inner.box.width);
+      const leg = bands.slice(
+        Math.floor((i * total) / points.length),
+        Math.floor(((i + 1) * total) / points.length),
+      );
+      assert.ok(leg.length >= 2 && leg.length <= 3);
+      const start = leg[0].points[0];
+      const end = leg.at(-1).points[1];
+      assert.ok(distance(start, a) < distance(start, b));
+      assert.ok(distance(end, b) < distance(end, a));
+      for (const band of leg) {
+        assert.equal(band.points.length, 2);
+        const [from, to] = band.points;
+        assert.ok(Math.hypot(from.outDx, from.outDy) > 0);
+        assert.ok(Math.hypot(to.inDx, to.inDy) > 0);
+        for (const q of [from, to]) {
+          const clearance = (outer.box.width + outer.stroke + band.stroke) / 2;
+          assert.ok(Math.min(distance(q, a), distance(q, b)) > clearance);
+        }
+      }
+    }
+  }
+});
+
 test("Both day rulers bracket exactly the same shared hours, split across midnight", async () => {
   const brackets = (commands) => commands.filter((c) => c.points?.length === 4);
   const { commands } = await runWork(works[8]);

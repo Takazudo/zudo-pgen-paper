@@ -471,7 +471,13 @@ export const works = [
           i === g.points.length - 1,
       );
       const first = path[0] ?? { x: 0, y: 0 };
-      const n = Math.min(g.count, 12, Math.floor(150 / path.length));
+      // Two bands per leg. Spread extra bands across the walk as stops get denser.
+      const extra =
+        (Math.min(12, g.count) - 2) * Math.min(1, (4 / path.length) ** 2);
+      const colors = 2 + Math.ceil(extra);
+      const inks = Array.from({ length: colors }, (_, j) =>
+        p.color(0.22 + (0.56 * j) / colors),
+      );
       let r = 42;
       for (const [i, a] of path.entries()) {
         if (i === path.length - 1 && !g.closed) break;
@@ -483,39 +489,64 @@ export const works = [
       for (const [i, a] of path.entries()) {
         if (i === path.length - 1 && !g.closed) break;
         const b = path[i + 1] ?? first;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const ox = a.outDx ?? 0,
+          oy = a.outDy ?? 0;
+        const ix = b.inDx ?? 0,
+          iy = b.inDy ?? 0;
         function point(t = 0) {
           const u = 1 - t,
-            f = t * t * (3 - 2 * t);
+            f = t * t * (3 - 2 * t),
+            bend = 3 * t * u;
           return {
-            x:
-              p.mix(a.x, b.x, f) +
-              3 * t * u * (u * (a.outDx ?? 0) + t * (b.inDx ?? 0)),
-            y:
-              p.mix(a.y, b.y, f) +
-              3 * t * u * (u * (a.outDy ?? 0) + t * (b.inDy ?? 0)),
+            x: a.x + dx * f + bend * (u * ox + t * ix),
+            y: a.y + dy * f + bend * (u * oy + t * iy),
           };
         }
-        for (let j = 0; j < n; j++) {
-          const band = Array.from({ length: 9 }, (_, k) =>
-            point((j + 0.09 + (0.82 * k) / 8) / n),
-          );
-          const visible = band.filter(
-            (q) =>
-              Math.hypot(q.x - a.x, q.y - a.y) > r * 1.29 &&
-              Math.hypot(q.x - b.x, q.y - b.y) > r * 1.29,
-          );
-          if (visible.length > 1) {
-            p.path(visible, {
-              ink: p.color(0.22 + (0.56 * j) / n),
-              stroke: r * 0.48,
-              lineCap: "butt",
-            });
+        // Trim the leg once at each stop before dividing it into bands.
+        function trim(start = 0, dir = 1, stop = a) {
+          for (let k = 1; k < 12; k++) {
+            const t = start + (dir * k) / 24,
+              q = point(t);
+            if (Math.hypot(q.x - stop.x, q.y - stop.y) > r * 1.4) return t;
           }
+          return 0.5;
+        }
+        const start = trim(),
+          end = trim(1, -1, b);
+        if (end <= start) continue;
+        const n = 2 + Math.floor((i + 1) * extra) - Math.floor(i * extra);
+        const step = (end - start) / n;
+        // A cubic subcurve's handles are its endpoint derivatives times span / 3.
+        function anchor(t = 0, incoming = false) {
+          const u = 1 - t,
+            span = step * 0.82;
+          const chord = 2 * t * u,
+            left = u * (1 - 3 * t),
+            right = t * (2 - 3 * t);
+          const { x, y } = point(t);
+          const hx = span * (chord * dx + left * ox + right * ix);
+          const hy = span * (chord * dy + left * oy + right * iy);
+          return incoming
+            ? { x, y, inDx: -hx, inDy: -hy }
+            : { x, y, outDx: hx, outDy: hy };
+        }
+        for (const [j, ink] of inks.entries()) {
+          if (j === n) break;
+          const t = start + step * (j + 0.09),
+            s = t + step * 0.82;
+          p.path([anchor(t), anchor(s, true)], {
+            ink,
+            stroke: r * 0.48,
+            lineCap: "butt",
+          });
         }
       }
+      const ink = p.color(0.35);
       for (const a of path) {
         p.circle(a, r, { stroke: r * 0.16 });
-        p.circle(a, r * 0.48, { stroke: r * 0.2, ink: p.color(0.35) });
+        p.circle(a, r * 0.48, { stroke: r * 0.2, ink });
       }
     },
   },
