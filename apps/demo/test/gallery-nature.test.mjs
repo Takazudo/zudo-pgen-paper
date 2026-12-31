@@ -356,3 +356,31 @@ test("leaf encloses the whole mine and exit for either diagonal, handles and clo
     checkLeaf(await runWork(work, gesture), gesture);
   }
 });
+
+test("leaf fits intermediate bends across groups of mine samples", async () => {
+  const work = works.find((w) => w.id === "pg-nature-leaf-miner");
+  // With ten segments, samples at indices 8 and 9 straddle the first
+  // group boundary. The extreme points here are not the exit or the start.
+  const points = [
+    { x: 600, y: 390 },
+    { x: 250, y: 190 },
+    { x: 640, y: 350 },
+    { x: 890, y: 200 },
+    { x: 650, y: 425 },
+    { x: 860, y: 600 },
+    { x: 590, y: 450 },
+    { x: 360, y: 575 },
+    { x: 450, y: 365 },
+    { x: 220, y: 280 },
+    { x: 530, y: 360 },
+  ];
+  const gesture = { points, closed: false };
+  const drawing = await runWork(work, gesture);
+  checkLeaf(drawing, gesture);
+  const lines = drawing.commands.filter((c) => c.lineCap === "round");
+  for (const [i, a] of points.slice(1).entries()) {
+    const end = lines[8 * (i + 1) - 1].points[1];
+    near(end.x, a.x);
+    near(end.y, a.y);
+  }
+});

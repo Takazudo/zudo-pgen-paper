@@ -391,6 +391,10 @@ export const works = [
       "幼虫の食痕を観察する模式図。ペンのハンドルで細い道から袋状に広がる経路を曲げます。閉じると出口が始点に戻ります。",
     draw: function draw(p, g) {
       const n = g.points.length - (g.closed ? 0 : 1);
+      const widths = Array.from(
+        { length: 81 },
+        (_, i) => 6 + (23 * i) / 80 + 42 * (i / 80) ** 15,
+      );
       const trail = Array.from({ length: 81 }, (_, i) => {
         const step = (n * i) / 80,
           j = Math.min(n - 1, Math.floor(step)),
@@ -398,11 +402,12 @@ export const works = [
           u = 1 - t;
         const a = g.points.at(j) ?? { x: 0, y: 0 },
           b = g.points.at((j + 1) % g.points.length) ?? a;
+        const start = u ** 3,
+          out = 3 * u * u * t,
+          into = 3 * u * t * t,
+          end = t ** 3;
         const coord = (x = 0, dx = 0, y = 0, dy = 0) =>
-          u ** 3 * x +
-          3 * u * u * t * (x + dx) +
-          3 * u * t * t * (y + dy) +
-          t ** 3 * y;
+          start * x + out * (x + dx) + into * (y + dy) + end * y;
         return {
           x: coord(a.x, a.outDx, b.x, b.inDx),
           y: coord(a.y, a.outDy, b.y, b.inDy),
@@ -418,7 +423,6 @@ export const works = [
           y +
           Math.min(64, Math.max(55, g.height - Math.max(...ys) - 12));
       const pouchRadius = 36;
-      const radius = (i = 0) => 3 + (11.5 * i) / 80 + 21 * (i / 80) ** 15;
       const cx = x + w / 2,
         cy = y + h / 2;
       let scale = 1;
@@ -442,9 +446,25 @@ export const works = [
       const disks = trail.map(({ x, y }, i) => ({
         x: x - cx,
         y: y - cy,
-        r: (i === 80 ? pouchRadius : radius(i + 1)) + 9,
+        r: (widths.at(i + 1) ?? 2 * pouchRadius) / 2 + 9,
       }));
 
+      // Bound nine adjacent disks at a time. The radii increase along
+      // the trail, so the last radius also covers the rest of the run.
+      const runs = [];
+      for (let i = 0; i < disks.length; i += 9) {
+        const part = disks.slice(i, i + 9);
+        const xx = part.map((d) => d.x),
+          yy = part.map((d) => d.y);
+        runs.push({
+          part,
+          left: Math.min(...xx),
+          right: Math.max(...xx),
+          top: Math.min(...yy),
+          bottom: Math.max(...yy),
+          radius: part.at(-1)?.r ?? 0,
+        });
+      }
       let a = bottom();
       for (const b of blade()) {
         let px = a.x,
@@ -460,12 +480,20 @@ export const works = [
             ny = px - ex;
           const len = Math.hypot(nx, ny);
           const offset = nx * (px - cx) + ny * (py - cy);
-          let reach = 0;
-          for (const disk of disks) {
-            const distance = disk.x * nx + disk.y * ny + disk.r * len;
-            if (distance > reach) reach = distance;
+          let reach = scale * offset;
+          for (const run of runs) {
+            const bound =
+              (nx < 0 ? run.left : run.right) * nx +
+              (ny < 0 ? run.top : run.bottom) * ny +
+              run.radius * len;
+            // Only project individual disks if the run could enlarge the leaf.
+            if (bound <= reach) continue;
+            for (const disk of run.part) {
+              const distance = disk.x * nx + disk.y * ny + disk.r * len;
+              if (distance > reach) reach = distance;
+            }
           }
-          scale = Math.max(scale, reach / offset);
+          if (reach > scale * offset) scale = reach / offset;
           px = ex;
           py = ey;
         }
@@ -474,6 +502,7 @@ export const works = [
       const green = p.color(0.32);
       p.path(blade(), { closed: true, ink: green, stroke: 6 });
       p.line(q(0, 0.79), q(1, 0.18), { ink: green, stroke: 5 });
+      const vein = { ink: p.color(0.57), stroke: 3 };
       for (let i = 1; i <= 5; i++) {
         const u = i * 0.15,
           v = 0.79 - 0.61 * u;
@@ -483,7 +512,7 @@ export const works = [
             q(u + 0.07, v + 0.035 * d),
             q(u + 0.093, v + 0.11 * d),
             q(u + 0.117, v + 0.16 * d),
-            { ink: p.color(0.57), stroke: 3 },
+            vein,
           );
         }
       }
@@ -493,7 +522,7 @@ export const works = [
         if (i)
           p.line(prev, a, {
             ink: mine,
-            stroke: 2 * radius(i),
+            stroke: widths.at(i) ?? 6,
             lineCap: "round",
           });
         prev = a;
@@ -766,20 +795,21 @@ export const works = [
       const inner = (t = 0) => disk + (disk - sun) * t,
         outer = (t = 0) => disk + (disk + sun) * t;
       const n = Math.max(3, Math.min(12, g.count));
+      const hatch = { stroke: 4 * s, ink: p.color(0.84) };
+      const umbra = p.color(0.35),
+        penumbra = p.color(0.9),
+        light = p.color(1);
       for (const sign of [-1, 1]) {
         for (const edge of [inner, outer]) {
           p.line(q(0, sign * edge(-1)), q(1 + end, sign * edge(end)), {
-            ink: p.color(edge === inner ? 0.35 : 0.9),
+            ink: edge === inner ? umbra : penumbra,
             stroke: 5 * s,
           });
         }
         for (let i = 1; i <= n; i++) {
           const t = (i * end) / n,
             u = t - (0.65 * end) / n;
-          p.line(q(1 + u, sign * inner(u)), q(1 + t, sign * outer(t)), {
-            stroke: 4 * s,
-            ink: p.color(0.84),
-          });
+          p.line(q(1 + u, sign * inner(u)), q(1 + t, sign * outer(t)), hatch);
         }
       }
       p.path(
@@ -791,8 +821,8 @@ export const works = [
         ],
         { closed: true, fill: p.color(0.33), stroke: 0 },
       );
-      p.circle(q(0), sun, { fill: "#0c0c15", ink: p.color(1), stroke: 8 * s });
-      p.circle(q(0), sun * 0.86, { fill: p.color(1), stroke: 0 });
+      p.circle(q(0), sun, { fill: "#0c0c15", ink: light, stroke: 8 * s });
+      p.circle(q(0), sun * 0.86, { fill: light, stroke: 0 });
       p.line(q(1, -disk), q(1, disk), {
         ink: p.color(0),
         stroke: 15 * s,
