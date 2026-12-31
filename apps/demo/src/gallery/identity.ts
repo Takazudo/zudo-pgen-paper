@@ -100,14 +100,20 @@ export const works = [
           y: y + h * (0.19 + 0.31 * row),
         };
       };
+      const link = { ink: p.color(0.33), stroke: s * 0.012 };
+      const outlines = [0, 4, 5, 6].map((sides) =>
+        Array.from({ length: sides }, (_, j) => {
+          const angle = (j * 2 * Math.PI) / sides - Math.PI / 2;
+          return { x: r * Math.cos(angle), y: r * Math.sin(angle) };
+        }),
+      );
+      let a = stop(0);
       for (let i = 0; i < 8; i++) {
-        const a = stop(i),
-          b = stop(i + 1);
+        const b = stop(i + 1);
         const dx = Math.sign(b.x - a.x),
           dy = Math.sign(b.y - a.y);
         const gap = i === 7 ? 0.135 * w : r * 1.13;
         const tip = { x: b.x - dx * gap, y: b.y - dy * gap };
-        const link = { ink: p.color(0.33), stroke: s * 0.012 };
         p.line({ x: a.x + dx * r * 1.13, y: a.y + dy * r * 1.13 }, tip, link);
         p.path(
           [-1, 0, 1].map((k) => ({
@@ -116,21 +122,16 @@ export const works = [
           })),
           link,
         );
-        const sides = i % 4 === 0 ? 0 : 3 + (i % 4);
-        if (!sides) p.circle(a, r, frame);
+        const outline = outlines[i % 4];
+        if (!outline?.length) p.circle(a, r, frame);
         else
           p.path(
-            Array.from({ length: sides }, (_, j) => {
-              const angle = (j * 2 * Math.PI) / sides - Math.PI / 2;
-              return {
-                x: a.x + r * Math.cos(angle),
-                y: a.y + r * Math.sin(angle),
-              };
-            }),
+            outline.map((pt) => ({ x: a.x + pt.x, y: a.y + pt.y })),
             { ...frame, closed: true },
           );
+        a = b;
       }
-      const prize = stop(8);
+      const prize = a;
       p.rect(
         {
           x: prize.x - w * 0.116,
@@ -352,6 +353,8 @@ export const works = [
         ],
         { closed: true, fill: p.color(0.32), ink: dark, stroke: s * 0.012 },
       );
+      const cord = p.color(0),
+        accent = p.color(1);
       for (const side of [0, 1]) {
         const d = side ? -1 : 1;
         const tie = side ? 0.455 : 0.61;
@@ -399,25 +402,23 @@ export const works = [
             edge(0.144, tie + 0.035),
             edge(0, tie + 0.047),
           ],
-          { ...style, fill: p.color(1) },
+          { ...style, fill: accent },
         );
       }
       const n = Math.min(9, Math.max(2, g.count));
+      const star = Array.from({ length: 8 }, (_, j) => {
+        const a = (j * Math.PI) / 4,
+          r = s * (j % 2 ? 0.012 : 0.036);
+        return { x: r * Math.cos(a), y: r * Math.sin(a) };
+      });
       for (let i = 0; i < n; i++) {
         const u = 0.28 + (0.44 * i) / (n - 1),
           v = i % 2 ? 0.181 : 0.227;
-        p.line(at(u, 0.03), at(u, v), { stroke: s * 0.007, ink: p.color(0) });
+        p.line(at(u, 0.03), at(u, v), { stroke: s * 0.007, ink: cord });
         const center = at(u, v);
         p.path(
-          Array.from({ length: 8 }, (_, j) => {
-            const a = (j * Math.PI) / 4,
-              r = s * (j % 2 ? 0.012 : 0.036);
-            return {
-              x: center.x + r * Math.cos(a),
-              y: center.y + r * Math.sin(a),
-            };
-          }),
-          { closed: true, fill: p.color(i % 2 ? 0 : 1), stroke: 0 },
+          star.map((pt) => ({ x: center.x + pt.x, y: center.y + pt.y })),
+          { closed: true, fill: i % 2 ? cord : accent, stroke: 0 },
         );
       }
       p.rect(
@@ -430,7 +431,7 @@ export const works = [
         },
       );
       for (const u of [0.254, 0.746])
-        p.circle(at(u, 0.924), s * 0.014, { fill: p.color(1), stroke: 0 });
+        p.circle(at(u, 0.924), s * 0.014, { fill: accent, stroke: 0 });
     },
   },
   {
@@ -634,7 +635,13 @@ export const works = [
         };
       };
       // A bounded length table keeps spacing independent of anchor density.
-      const steps = Math.min(384, spans * 48);
+      const straight =
+        spans === 1 &&
+        !pts[0]?.outDx &&
+        !pts[0]?.outDy &&
+        !pts[1]?.inDx &&
+        !pts[1]?.inDy;
+      const steps = straight ? 1 : Math.min(384, spans * 48);
       const start = sample(),
         lengths = [0];
       let prev = start,
@@ -649,6 +656,11 @@ export const works = [
       const along = (fraction = 0) => {
         if (length < 1)
           return { x: start.x + 120 * (fraction - 0.5), y: start.y };
+        if (straight)
+          return {
+            x: start.x + (prev.x - start.x) * fraction,
+            y: start.y + (prev.y - start.y) * fraction,
+          };
         const goal = length * fraction;
         while (cursor < steps && (lengths[cursor] ?? 0) < goal) cursor++;
         const low = lengths[cursor - 1] ?? 0,
@@ -657,7 +669,13 @@ export const works = [
           ((cursor - 1 + (range ? (goal - low) / range : 0)) * spans) / steps,
         );
       };
-      const n = 2 * Math.max(2, Math.min(24, Math.round(g.count / 2)));
+      // Use complete pairs of checks and avoid crowding short spans.
+      const n =
+        2 *
+        Math.max(
+          2,
+          Math.min(16, Math.floor(length / 96), Math.round(g.count / 2)),
+        );
       const size = Math.min(29, ((length < 1 ? 120 : length) / n) * 0.72);
       const rail = Array.from({ length: 2 * n + 1 }, (_, i) =>
         along(i / (2 * n)),
@@ -668,6 +686,10 @@ export const works = [
         Math.max(first.y, end.y) +
         Math.min(255, Math.max(42, g.height - Math.max(first.y, end.y) - 35));
       const dark = "#0c0c15";
+      const light = p.color(0),
+        seam = p.color(0.45);
+      const post = p.color(0.62),
+        shoe = p.color(0.23);
       for (const a of [first, end]) {
         const spread = first.x > end.x ? -52 : 52;
         const x =
@@ -678,49 +700,48 @@ export const works = [
               : spread
             : 0);
         const base = { x, y: footing };
-        p.line(a, base, { stroke: 23, ink: p.color(0.62) });
+        p.line(a, base, { stroke: 23, ink: post });
         p.line(a, base, { stroke: 8, ink: dark });
         p.rect(
           { x: x - 23, y: footing - 34, width: 46, height: 34 },
-          { stroke: 0, fill: p.color(0.23) },
+          { stroke: 0, fill: shoe },
         );
         p.rect(
           { x: x - 44, y: footing, width: 88, height: 19 },
-          { radius: 4, stroke: 0, fill: p.color(0) },
+          { radius: 4, stroke: 0, fill: light },
         );
       }
-      const edge = (i = 0, row = 0) => {
-        const a = rail[i] ?? start;
+      // Each cross-section belongs to both rows and may join two columns.
+      const sections = rail.map((a, i) => {
         const b = rail[i - 1] ?? (g.closed ? rail[2 * n - 1] : a) ?? a;
         const c = rail[i + 1] ?? (g.closed ? rail[1] : a) ?? a;
         const dx = c.x - b.x,
           dy = c.y - b.y,
           d = Math.hypot(dx, dy);
+        const x = size * (d > 1e-6 ? dy / d : 0),
+          y = size * (d > 1e-6 ? dx / d : 1);
         return {
-          x: a.x - row * size * (d > 1e-6 ? dy / d : 0),
-          y: a.y + row * size * (d > 1e-6 ? dx / d : 1),
+          center: a,
+          upper: { x: a.x + x, y: a.y - y },
+          lower: { x: a.x - x, y: a.y + y },
         };
-      };
+      });
+      const bright = { closed: true, stroke: 1.6, ink: seam, fill: light };
+      const shade = Object.freeze({ ...bright, fill: dark });
       for (let i = 0; i < n; i++) {
         const j = 2 * i;
-        for (const row of [-1, 1]) {
-          p.path(
-            [
-              edge(j),
-              edge(j + 1),
-              edge(j + 2),
-              edge(j + 2, row),
-              edge(j + 1, row),
-              edge(j, row),
-            ],
-            {
-              closed: true,
-              stroke: 1.6,
-              ink: p.color(0.45),
-              fill: (row === 1) === (i % 2 === 0) ? p.color(0) : dark,
-            },
-          );
-        }
+        const a = sections[j],
+          b = sections[j + 1],
+          c = sections[j + 2];
+        if (!a || !b || !c) throw Error();
+        p.path(
+          [a.center, b.center, c.center, c.upper, b.upper, a.upper],
+          i % 2 ? bright : shade,
+        );
+        p.path(
+          [a.center, b.center, c.center, c.lower, b.lower, a.lower],
+          i % 2 ? shade : bright,
+        );
       }
     },
   },

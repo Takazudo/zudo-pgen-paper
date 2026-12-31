@@ -313,3 +313,39 @@ test("Both installations bend with handles, follow closure and survive a collaps
     assert.ok(fallback.commands.some((c) => bounds(c).width > 0));
   }
 });
+
+test("Adjacent checks share both outside edges and reverse their fills at every seam", async () => {
+  const arch = works.find((w) => w.id === "pg-identity-finish-arch");
+  for (const count of [2, arch.count, 64]) {
+    const cloth = (await runWork(arch, undefined, { count })).commands.slice(8);
+    assert.ok(cloth.length >= 4 && cloth.length % 2 === 0);
+    for (let i = 2; i < cloth.length; i++) {
+      const previous = cloth[i - 2],
+        current = cloth[i];
+      assert.deepEqual(previous.points[2], current.points[0]);
+      assert.deepEqual(previous.points[3], current.points[5]);
+      assert.equal(previous.ink, current.ink);
+      assert.notEqual(previous.fill, current.fill);
+    }
+  }
+});
+
+test("A short straight finish uses evenly spaced checks without crowding", async () => {
+  const arch = works.find((w) => w.id === "pg-identity-finish-arch");
+  const points = [
+    { x: 170, y: 280 },
+    { x: 800, y: 280 },
+  ];
+  const marks = (await runWork(arch, { points, closed: false })).commands.slice(
+    8,
+  );
+  const step = (points[1].x - points[0].x) / (marks.length / 2);
+  assert.ok(step >= 48 && marks.length >= 8);
+  for (let i = 0; i < marks.length; i += 2) {
+    const [start, middle, end] = marks[i].points;
+    near(start.x, points[0].x + (step * i) / 2);
+    near(middle.x, start.x + step / 2);
+    near(end.x, start.x + step);
+    near(middle.y, points[0].y);
+  }
+});
