@@ -1,0 +1,82 @@
+name: Paper guest diagnostic
+run-name: Paper guest diagnostic ${{ github.sha }}
+
+on:
+  push:
+    branches: [diag/paper-guest-6b5dfff69025-b555d923830d-01]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-guest-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  paired:
+    if: >-
+      github.repository == 'Takazudo/zudo-pgen-paper' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/diag/paper-guest-6b5dfff69025-b555d923830d-01' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_number == '1' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require just the two additions on frozen S0
+        run: |
+          set -euo pipefail
+          base=6b5dfff69025d316207893ca3f742afeeb8c5a7b
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --name-status "$base" HEAD)" = "$(printf 'A\t.github/workflows/paper-guest-diagnostic.yml\nA\tscripts/diagnostics/paper-guest.mjs')"
+          echo 'b2ad067d331ef893e5506742c50490c50dd33353f7e1177ce15f83efd9c42f6c  package-lock.json' | sha256sum --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Prepare the package and demo worker before measurement
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 11.21.3
+          npm ci --no-audit --no-fund --fetch-retries=0
+          npm run build:package
+          cd apps/demo
+          node ../prepare.mjs
+          node prepare.mjs
+          ../../node_modules/.bin/zfb build --strict-broken
+      - name: Install the locked full Chromium build
+        timeout-minutes: 3
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      # Read only two public files at an immutable revision, never the author's branch tip.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: 1bad5e379e86c01f08499fdefb7a1e9df7d4341f
+          persist-credentials: false
+          path: public-source
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/demo/src/gallery/space.ts
+            /apps/demo/test/gallery-space.test.mjs
+      - name: Run the fixed schedule once
+        timeout-minutes: 5
+        env:
+          PAPER_RUNNER: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: |
+          set -euo pipefail
+          test "$(git -C public-source rev-parse HEAD)" = 1bad5e379e86c01f08499fdefb7a1e9df7d4341f
+          test "$(git -C public-source hash-object apps/demo/src/gallery/space.ts)" = b555d923830dc29ec41e20905a29cfaf4050bec9
+          test "$(git -C public-source hash-object apps/demo/test/gallery-space.test.mjs)" = 3d370c863037728472cf9aaec878380955ce18f6
+          git diff --exit-code --quiet HEAD
+          PAPER_NPM="$(npm --version)" node scripts/diagnostics/paper-guest.mjs
