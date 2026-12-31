@@ -325,6 +325,7 @@ test("Adjacent checks share both outside edges and reverse their fills at every 
       assert.deepEqual(previous.points[2], current.points[0]);
       assert.deepEqual(previous.points[3], current.points[5]);
       assert.equal(previous.ink, current.ink);
+      assert.equal(current.stroke, 1.6);
       assert.notEqual(previous.fill, current.fill);
     }
   }
@@ -347,5 +348,48 @@ test("A short straight finish uses evenly spaced checks without crowding", async
     near(middle.x, start.x + step / 2);
     near(end.x, start.x + step);
     near(middle.y, points[0].y);
+  }
+});
+
+test("Dense wire follows its anchors and keeps repeating shade colours", async () => {
+  const lights = works.find((w) => w.id === "pg-identity-festival-lights");
+  const points = Array.from({ length: 385 }, (_, i) => ({
+    x: 100 + 2 * i,
+    y: 140 + Math.min(i, 384 - i),
+  }));
+  const { commands } = await runWork(
+    lights,
+    { points, closed: false },
+    {
+      count: 9,
+      palette: ["#003366", "#ff9900"],
+    },
+  );
+  const wire = commands[0];
+  assert.equal(wire.closed, false);
+  assert.deepEqual(
+    wire.points.map(({ x, y }) => ({ x, y })),
+    points,
+  );
+  const shades = commands.filter((_, i) => i > 0 && i % 4 === 0);
+  assert.equal(shades.length, 9);
+  assert.equal(new Set(shades.map((shade) => shade.fill)).size, 3);
+  for (const [i, shade] of shades.entries())
+    assert.equal(shade.fill, shades[i % 3].fill);
+});
+
+test("Maximum pleating alternates faces around a common crease colour", async () => {
+  const award = works.find((w) => w.id === "pg-identity-podium-award");
+  const { commands } = await runWork(award, portrait, {
+    count: 64,
+    palette: ["#003366", "#ff9900"],
+  });
+  const folds = commands.slice(4, -2);
+  assert.equal(folds.length, 72);
+  assert.notEqual(folds[0].fill, folds[2].fill);
+  for (let i = 0; i < folds.length; i += 2) {
+    assert.equal(folds[i].fill, folds[i % 4].fill);
+    assert.equal(folds[i + 1].fill, folds[1].fill);
+    assert.deepEqual(folds[i].points[2], folds[i + 1].points[1]);
   }
 });

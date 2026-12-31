@@ -284,12 +284,16 @@ export const works = [
           y: y + r * d * Math.sin(angle),
         };
       };
+      const even = p.color(0.44),
+        odd = p.color(0.24);
+      const crease = { closed: true, stroke: 0, fill: p.color(0.07) };
       for (let i = 0; i < folds; i++) {
+        const tip = polar(i + 0.36);
         p.path(
           [
             polar(i - 0.42, 0.39),
             polar(i - 0.21, 0.84),
-            polar(i + 0.36),
+            tip,
             polar(i + 1.03, 0.86),
             polar(i + 0.81, 0.43),
           ],
@@ -297,14 +301,10 @@ export const works = [
             closed: true,
             ink: dark,
             stroke: r * 0.022,
-            fill: p.color(i % 2 ? 0.24 : 0.44),
+            fill: i % 2 ? odd : even,
           },
         );
-        p.path([polar(i, 0.48), polar(i + 0.36), polar(i + 0.53, 0.45)], {
-          closed: true,
-          stroke: 0,
-          fill: p.color(0.07),
-        });
+        p.path([polar(i, 0.48), tip, polar(i + 0.53, 0.45)], crease);
       }
       p.circle({ x, y }, r * 0.6, {
         ink: dark,
@@ -532,25 +532,35 @@ export const works = [
         const a = pts[i],
           b = pts[(i + 1) % pts.length];
         if (!a || !b) throw Error();
-        const cubic = (v = 0, w = 0, out = 0, incoming = 0) =>
-          u * u * u * v +
-          3 * u * u * t * (v + out) +
-          3 * u * t * t * (w + incoming) +
-          t * t * t * w;
+        // The two coordinates use the same four Bézier weights.
+        const startWeight = u * u * u,
+          outWeight = 3 * u * u * t,
+          inWeight = 3 * u * t * t,
+          endWeight = t * t * t;
         return {
-          x: cubic(a.x, b.x, a.outDx, b.inDx),
-          y: cubic(a.y, b.y, a.outDy, b.inDy),
+          x:
+            startWeight * a.x +
+            outWeight * (a.x + (a.outDx ?? 0)) +
+            inWeight * (b.x + (b.inDx ?? 0)) +
+            endWeight * b.x,
+          y:
+            startWeight * a.y +
+            outWeight * (a.y + (a.outDy ?? 0)) +
+            inWeight * (b.y + (b.inDy ?? 0)) +
+            endWeight * b.y,
         };
       };
       // A bounded length table keeps spacing independent of anchor density.
       const steps = Math.min(384, spans * 48);
       const start = sample(),
         lengths = [0];
+      const sampledWire = pts.length > 256 ? [start] : null;
       let prev = start,
         length = 0;
       for (let i = 1; i <= steps; i++) {
         const pt = sample((i * spans) / steps);
         length += Math.hypot(pt.x - prev.x, pt.y - prev.y);
+        sampledWire?.push(pt);
         lengths.push(length);
         prev = pt;
       }
@@ -568,17 +578,13 @@ export const works = [
       };
       const wire = { stroke: 5, ink: p.color(0.07) };
       if (length < 1) p.line(along(0), along(1), wire);
-      else if (pts.length <= 256) p.path(pts, { ...wire, closed: g.closed });
-      else
-        p.path(
-          Array.from({ length: steps + 1 }, (_, i) =>
-            sample((i * spans) / steps),
-          ),
-          { ...wire, closed: g.closed },
-        );
+      else p.path(sampledWire ?? pts, { ...wire, closed: g.closed });
       const n = Math.min(g.count, 27, Math.max(2, Math.floor(length / 55)));
       const unit = Math.min(1, (length < 1 ? 120 : length) / n / 64);
       const dark = "#0c0c15";
+      const hook = { stroke: 0, fill: p.color(0.4) };
+      const bulb = p.color(0);
+      const shades = [0, 1, 2].map((i) => p.color(0.28 + (0.58 * i) / 2));
       for (let i = 0; i < n; i++) {
         const a = along((i + 0.5) / n);
         const s = Math.min(unit, Math.max(0.12, (g.height - a.y - 4) / 105));
@@ -588,17 +594,17 @@ export const works = [
           y: a.y + drop + s * dy,
         });
         p.line(a, at(), { ...wire, stroke: s * 4 });
-        p.circle(a, 6 * s, { stroke: 0, fill: p.color(0.4) });
+        p.circle(a, 6 * s, hook);
         p.circle(at(0, 23), 16 * s, {
           ink: dark,
           stroke: s * 3,
-          fill: p.color(0),
+          fill: bulb,
         });
         p.path([at(-8), at(8), at(24, 21), at(-24, 21)], {
           closed: true,
           stroke: s * 3,
           ink: dark,
-          fill: p.color(0.28 + (0.58 * (i % 3)) / 2),
+          fill: shades[i % 3] ?? bulb,
         });
       }
     },
@@ -624,14 +630,22 @@ export const works = [
         const a = pts[i],
           b = pts[(i + 1) % pts.length];
         if (!a || !b) throw Error();
-        const cubic = (v = 0, w = 0, out = 0, incoming = 0) =>
-          u * u * u * v +
-          3 * u * u * t * (v + out) +
-          3 * u * t * t * (w + incoming) +
-          t * t * t * w;
+        // The two coordinates use the same four Bézier weights.
+        const startWeight = u * u * u,
+          outWeight = 3 * u * u * t,
+          inWeight = 3 * u * t * t,
+          endWeight = t * t * t;
         return {
-          x: cubic(a.x, b.x, a.outDx, b.inDx),
-          y: cubic(a.y, b.y, a.outDy, b.inDy),
+          x:
+            startWeight * a.x +
+            outWeight * (a.x + (a.outDx ?? 0)) +
+            inWeight * (b.x + (b.inDx ?? 0)) +
+            endWeight * b.x,
+          y:
+            startWeight * a.y +
+            outWeight * (a.y + (a.outDy ?? 0)) +
+            inWeight * (b.y + (b.inDy ?? 0)) +
+            endWeight * b.y,
         };
       };
       // A bounded length table keeps spacing independent of anchor density.
@@ -726,8 +740,10 @@ export const works = [
           lower: { x: a.x - x, y: a.y + y },
         };
       });
-      const bright = { closed: true, stroke: 1.6, ink: seam, fill: light };
-      const shade = Object.freeze({ ...bright, fill: dark });
+      const bright = { closed: true, fill: light };
+      const shade = Object.freeze({ closed: true, fill: dark });
+      p.save();
+      p.style({ stroke: 1.6, ink: seam });
       for (let i = 0; i < n; i++) {
         const j = 2 * i;
         const a = sections[j],
@@ -743,6 +759,7 @@ export const works = [
           i % 2 ? shade : bright,
         );
       }
+      p.restore();
     },
   },
   {
