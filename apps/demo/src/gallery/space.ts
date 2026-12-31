@@ -420,8 +420,7 @@ export const works = [
     useJa:
       "庇の形を検討するときに。断面を描いてハンドルを引くと、屋根が曲面になり、主な折れ点から奥へ梁が通ります。",
     draw: function draw(p, g) {
-      // Read only the joints we project, including both ends. Dense
-      // strokes get fewer panels to leave time for parsing the input.
+      // Sample joints directly, keeping both ends.
       const size = g.points.length;
       const dense = size > 256;
       const joints = dense ? 8 : Math.min(size, 36);
@@ -447,29 +446,27 @@ export const works = [
       const offset = depth(1);
       const light = p.color(0.2),
         shade = p.color(0.5);
-      const brace = p.color(0.93),
-        beam = p.color(1),
-        pin = p.color(0.75);
+      const beam = p.color(1);
+      const brace = dense ? beam : p.color(0.93),
+        pin = dense ? beam : p.color(0.75);
+      // A missing handle defaults to zero.
+      const pt = (x = 0, y = 0, inDx = 0, inDy = 0, outDx = 0, outDy = 0) => {
+        if (!inDx && !inDy)
+          return outDx || outDy ? { x, y, outDx, outDy } : { x, y };
+        return outDx || outDy
+          ? { x, y, inDx, inDy, outDx, outDy }
+          : { x, y, inDx, inDy };
+      };
       // Follow each cubic back along the far edge with reversed handles.
       for (const [i, a] of front.entries()) {
         const b = front[(i + 1) % front.length];
         if (!b || (!g.closed && i === front.length - 1)) break;
         p.path(
           [
-            { ...a, inDx: 0, inDy: 0 },
-            { ...b, outDx: 0, outDy: 0 },
-            {
-              x: b.x + offset.x,
-              y: b.y + offset.y,
-              outDx: b.inDx,
-              outDy: b.inDy,
-            },
-            {
-              x: a.x + offset.x,
-              y: a.y + offset.y,
-              inDx: a.outDx,
-              inDy: a.outDy,
-            },
+            pt(a.x, a.y, 0, 0, a.outDx, a.outDy),
+            pt(b.x, b.y, b.inDx, b.inDy),
+            pt(b.x + offset.x, b.y + offset.y, 0, 0, b.inDx, b.inDy),
+            pt(a.x + offset.x, a.y + offset.y, a.outDx, a.outDy),
           ],
           {
             closed: true,
@@ -492,7 +489,9 @@ export const works = [
       for (let i = n; i >= 0; i--) {
         const d = depth(i / n);
         p.path(
-          front.map((a) => ({ ...a, x: a.x + d.x, y: a.y + d.y })),
+          front.map((a) =>
+            pt(a.x + d.x, a.y + d.y, a.inDx, a.inDy, a.outDx, a.outDy),
+          ),
           {
             closed: g.closed,
             stroke: i === 0 ? 10 : i === n ? 6 : 3,

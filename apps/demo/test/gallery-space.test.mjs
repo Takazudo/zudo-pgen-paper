@@ -289,6 +289,20 @@ test("canopy preserves 36 closed joints and both ends of a dense section at maxi
       { points, closed },
       { count: 64 },
     );
+    if (!closed) {
+      // The same eight joints at different input densities must project identically.
+      const compact = points.slice(0, 257);
+      for (let j = 0; j < 8; j++) {
+        compact[Math.round((j * 256) / 7)] =
+          points[Math.round((j * (size - 1)) / 7)];
+      }
+      const other = await runWork(
+        works[7],
+        { points: compact, closed },
+        { count: 64 },
+      );
+      assert.deepEqual(other.commands, commands);
+    }
     const sections = commands.filter((c) => c.points?.length > 4);
     assert.ok(sections.length >= 3);
     assert.ok(sections.every((c) => c.closed === closed));
@@ -328,6 +342,40 @@ test("curved canopy transfers every anchor and its handles to the far edge", asy
     same(beam.points[1], far);
   }
   assert.equal(commands.filter((c) => c.closed).length, front.length - 1);
+});
+
+test("canopy panels reverse each curved edge and keep transverse beams straight", async () => {
+  const points = [
+    { x: 80, y: 160, outDx: 30 },
+    { x: 430, y: 480, inDy: -50, outDx: 70, outDy: 45 },
+    { x: 910, y: 260, inDx: -80, inDy: 90 },
+  ];
+  const { commands } = await runWork(works[7], { points, closed: true });
+  const panels = commands.filter((c) => c.points?.length === 4);
+  assert.equal(panels.length, 3);
+  const incoming = (a) => [a.inDx, a.inDy],
+    outgoing = (a) => [a.outDx, a.outDy];
+  for (const [
+    i,
+    {
+      points: [a, b, c, d],
+    },
+  ] of panels.entries()) {
+    const first = points[i],
+      last = points[(i + 1) % points.length];
+    assert.deepEqual(outgoing(a), [
+      0.8 * (first.outDx ?? 0),
+      0.76 * (first.outDy ?? 0),
+    ]);
+    assert.deepEqual(incoming(b), [
+      0.8 * (last.inDx ?? 0),
+      0.76 * (last.inDy ?? 0),
+    ]);
+    assert.deepEqual(outgoing(c), incoming(b));
+    assert.deepEqual(incoming(d), outgoing(a));
+    for (const h of [incoming(a), outgoing(b), incoming(c), outgoing(d)])
+      assert.deepEqual(h, [0, 0]);
+  }
 });
 
 test("sight fan starts at A and divides the distance to both ends of B in equal steps", async () => {
