@@ -627,7 +627,10 @@ export const works = [
       const n = 2 + Math.floor(g.count / 7);
       const pitch = span / n;
       const depth = Math.min(pitch * 0.8, a.width * 0.22, b.width * 0.22);
-      const gap = depth + distance * 0.14;
+      const stroke = Math.min(7, pitch * 0.14);
+      const gap =
+        depth + Math.max(distance * 0.14, distance * 0.07 + 3 * stroke);
+      const profiles = [];
       for (const side of [-1, 1]) {
         const frame = side < 0 ? a : b;
         const at = (u = 0, v = 0) => {
@@ -650,11 +653,40 @@ export const works = [
         }
         profile.push(at(0, span / 2), at(outer, span / 2));
         if (side > 0) profile.reverse();
-        p.path(profile, {
-          closed: true,
-          stroke: Math.min(7, pitch * 0.14),
-          ink: p.color(side > 0 ? 0.56 : 0),
-        });
+        profiles.push(profile);
+      }
+      // Fit both pieces as one unit.
+      const points = profiles.flat();
+      const xs = points.map((q) => q.x),
+        ys = points.map((q) => q.y);
+      const left = Math.min(...xs),
+        right = Math.max(...xs);
+      const top = Math.min(...ys),
+        bottom = Math.max(...ys);
+      const width = right - left,
+        height = bottom - top;
+      const pad = Math.min(2 * stroke, g.width / 8, g.height / 8);
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / width,
+        (g.height - 2 * pad) / height,
+      );
+      const shift = (lo = 0, hi = 0, limit = 0) =>
+        Math.max(pad - lo * scale, Math.min(0, limit - pad - hi * scale));
+      const moveX = shift(left, right, g.width);
+      const moveY = shift(top, bottom, g.height);
+      for (const [i, profile] of profiles.entries()) {
+        p.path(
+          profile.map((q) => ({
+            x: q.x * scale + moveX,
+            y: q.y * scale + moveY,
+          })),
+          {
+            closed: true,
+            stroke: stroke * scale,
+            ink: p.color(i ? 0.56 : 0),
+          },
+        );
       }
     },
   },

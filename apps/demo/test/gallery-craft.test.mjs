@@ -272,3 +272,51 @@ test("each work changes geometry for a new gesture and keeps a coincident fallba
     );
   }
 });
+
+test("the full dovetail pair fits the canvas even for coincident or edge frames", async () => {
+  const a = { x: 69, y: 74, width: 421, height: 370 },
+    b = { x: 706, y: 386, width: 425, height: 340 };
+  const corner = [
+    { x: 900, y: 540, width: 300, height: 260 },
+    { x: 1030, y: 619, width: 170, height: 180 },
+  ];
+  const large = [
+    { x: 0, y: 0, width: 1100, height: 780 },
+    { x: 30, y: 20, width: 1170, height: 780 },
+  ];
+  for (const targets of [
+    [a, b],
+    [a, a],
+    [a, { ...a, x: 119 }],
+    [b, a],
+    corner,
+    large,
+  ]) {
+    for (const count of [2, 16, 64]) {
+      const profiles = await draw(9, { targets }, { count });
+      assert.equal(profiles.length, 2);
+      for (const { points, closed, stroke } of profiles) {
+        assert.ok(closed && stroke > 0);
+        assert.equal((points.length - 4) / 4, 2 + Math.floor(count / 7));
+        for (const { x, y } of points) {
+          assert.ok(
+            x >= stroke / 2 &&
+              x <= 1200 - stroke / 2 &&
+              y >= stroke / 2 &&
+              y <= 800 - stroke / 2,
+            JSON.stringify({ targets, count, x, y }),
+          );
+        }
+      }
+      const tails = profiles[0].points.slice(1, -1);
+      const sockets = profiles[1].points.slice(1, -1).reverse();
+      const dx = sockets[0].x - tails[0].x,
+        dy = sockets[0].y - tails[0].y;
+      assert.ok(Math.hypot(dx, dy) > 0);
+      for (const [i, t] of tails.entries()) {
+        near(sockets[i].x - t.x, dx);
+        near(sockets[i].y - t.y, dy);
+      }
+    }
+  }
+});
