@@ -35,16 +35,16 @@ export const works = [
       p.line(
         { x, y: y + h / 2 },
         { x: x + w, y: y + h / 2 },
-        { stroke: s * 0.6, ink: p.color(0.8) },
+        { stroke: s * 1.5, ink: p.color(0.8) },
       );
-      p.path(curve, { ink: p.color(0.35), stroke: s * 1.3 });
+      p.path(curve, { ink: p.color(0.35), stroke: s * 1.8 });
       const steps = [];
       for (let i = 0; i < n; i++) {
         const a = sample(i / n);
         steps.push(a, { x: x + (w * (i + 1)) / n, y: a.y });
       }
       p.polyline(steps, {
-        stroke: Math.min(s * 1.8, (w / n) * 0.32),
+        stroke: Math.min(s * 2.2, (w / n) * 0.32),
         lineJoin: "round",
       });
       for (let i = 0; i < n; i++) {
@@ -78,7 +78,7 @@ export const works = [
         p.line(
           { x: left, y },
           { x: left, y: y + h },
-          { ink: p.color(0.34), stroke: s * 0.65 },
+          { ink: p.color(0.34), stroke: s * 1.5 },
         );
         if (i === bits.length) break;
         const bit = Number(bits[i]);
@@ -92,13 +92,13 @@ export const works = [
           { x: left + cell / 2, y: end },
           { x: left + cell, y: end },
         );
-        p.circle({ x: left + cell / 2, y: y + h * 0.5 }, s * 1.6, {
-          stroke: s * 0.8,
+        p.circle({ x: left + cell / 2, y: y + h * 0.5 }, s * 2.4, {
+          stroke: s * 1.4,
           fill: bit ? p.color(0) : null,
         });
       }
       p.polyline(level, { ink: p.color(0), stroke: s * 2 });
-      p.polyline(mid, { ink: p.color(1), stroke: s * 1.6 });
+      p.polyline(mid, { ink: p.color(1), stroke: s * 2 });
     },
   },
   {
@@ -117,22 +117,22 @@ export const works = [
       const s = Math.min(w, h) / 100;
       const at = (u = 0, v = 0) => ({ x: x + w * u, y: y + h * v });
       const corner = 0.5;
-      p.polyline([at(0, 0.19), at(0, 0.9), at(1, 0.9)], { stroke: s });
+      p.polyline([at(0, 0.19), at(0, 0.9), at(1, 0.9)], { stroke: s * 1.6 });
       for (let decade = 0; decade < 3; decade++) {
         for (let m = 1; m < 10; m++) {
           const u = (decade + Math.log10(m)) / 3;
           p.line(at(u, 0.9), at(u, m === 1 ? 1 : m === 5 ? 0.97 : 0.94), {
-            stroke: s * (m === 1 ? 1.1 : 0.6),
+            stroke: s * (m === 1 ? 2 : 1.5),
           });
         }
       }
-      p.line(at(1, 0.9), at(1, 1), { stroke: s });
+      p.line(at(1, 0.9), at(1, 1), { stroke: s * 2 });
       p.polyline(
         [at(0, 0.11), at(0, 0.05), at(corner, 0.05), at(corner, 0.11)],
-        { stroke: s * 1.4, ink: p.color(0.35) },
+        { stroke: s * 1.7, ink: p.color(0.35) },
       );
       p.line(at(corner, 0.11), at(corner, 0.9), {
-        stroke: s,
+        stroke: s * 1.5,
         ink: p.color(0.35),
       });
       p.polyline([at(0, 0.24), at(corner, 0.24), at(1, 0.84)], {
@@ -161,23 +161,23 @@ export const works = [
       const b = { x: o.x + 0.22 * w, y: o.y - 0.68 * h };
       const sum = { x: a.x + b.x - o.x, y: a.y + b.y - o.y };
       const foot = { x: sum.x, y: o.y };
-      p.polyline([o, foot, sum], { stroke: s * 0.8 });
+      p.polyline([o, foot, sum], { stroke: s * 1.5 });
       p.polyline(
         [
           { x: foot.x - 5 * s, y: foot.y },
           { x: foot.x - 5 * s, y: foot.y - 5 * s },
           { x: foot.x, y: foot.y - 5 * s },
         ],
-        { stroke: s * 0.8 },
+        { stroke: s * 1.5 },
       );
-      p.polyline([a, sum, b], { stroke: s, ink: p.color(0.6) });
+      p.polyline([a, sum, b], { stroke: s * 1.5, ink: p.color(0.6) });
       for (const [i, tip] of [a, b, sum].entries()) {
         const angle = Math.atan2(tip.y - o.y, tip.x - o.x);
         const dx = Math.cos(angle) * s,
           dy = Math.sin(angle) * s;
         const ink = p.color([0.32, 0.68, 0][i] ?? 0);
         const size = i === 2 ? 9 : 7;
-        p.line(o, tip, { ink, stroke: s * (i === 2 ? 2.6 : 1.7) });
+        p.line(o, tip, { ink, stroke: s * (i === 2 ? 3 : 2) });
         p.path(
           [
             tip,
@@ -207,8 +207,8 @@ export const works = [
       const at = (u = 0, v = 0) => ({ x: x + u * w, y: y + v * h });
       const lo = 0.28,
         hi = 0.72;
-      p.line(at(0, 0.5), at(1, 0.5), { stroke: s * 0.65, ink: p.color(0.35) });
-      p.line(at(0.5, 0), at(0.5, 1), { stroke: s * 0.65, ink: p.color(0.35) });
+      p.line(at(0, 0.5), at(1, 0.5), { stroke: s * 1.5, ink: p.color(0.35) });
+      p.line(at(0.5, 0), at(0.5, 1), { stroke: s * 1.5, ink: p.color(0.35) });
       p.line(at(0, 0.84), at(lo, 0.84), { stroke: s * 2 });
       p.line(at(hi, 0.16), at(1, 0.16), { stroke: s * 2 });
       p.path([at(lo, 0.84), at(hi, 0.84), at(hi, 0.16), at(lo, 0.16)], {
@@ -258,27 +258,27 @@ export const works = [
       p.line(
         { x, y: y + 0.17 * h },
         { x: x + w, y: y + 0.17 * h },
-        { stroke: s * 1.2 },
+        { stroke: s * 1.6 },
       );
       for (let i = 0; i <= 13; i++) {
         const u = x + i * pitch;
         p.line(
           { x: u, y: y + h * (i % 5 === 0 ? 0.17 : 0.28) },
           { x: u, y: upper },
-          { stroke: s * 1.4 },
+          { stroke: s * 1.6 },
         );
       }
       p.line(
         { x: zero, y: y + 0.82 * h },
         { x: zero + 9 * pitch, y: y + 0.82 * h },
-        { ink: p.color(0.35), stroke: s * 1.2 },
+        { ink: p.color(0.35), stroke: s * 1.6 },
       );
       for (let i = 0; i <= 10; i++) {
         const u = zero + i * pitch * 0.9;
         p.line(
           { x: u, y: lower },
           { x: u, y: y + h * (i % 5 === 0 ? 0.82 : 0.72) },
-          { ink: p.color(0.35), stroke: s * 1.4 },
+          { ink: p.color(0.35), stroke: s * 1.6 },
         );
       }
       p.line(
@@ -287,7 +287,7 @@ export const works = [
         { stroke: s * 2, ink: p.color(0.7) },
       );
       p.circle({ x: aligned, y: y + h * 0.5 }, s * 4.3, {
-        stroke: s * 1.4,
+        stroke: s * 1.6,
         ink: p.color(0.7),
       });
       p.path(
@@ -316,9 +316,9 @@ export const works = [
       p.line(
         { x: 0, y: level },
         { x: g.width, y: level },
-        { stroke: 4, ink: p.color(0.32) },
+        { stroke: 8, ink: p.color(0.32) },
       );
-      p.path(g.points, { closed: g.closed, stroke: 8 });
+      p.path(g.points, { closed: g.closed, stroke: 10 });
       let left = Math.min(24, Math.floor((3998 - g.points.length) / 3));
       let prior = 0;
       for (const [i, a] of g.points.entries()) {
@@ -431,10 +431,10 @@ export const works = [
           x: x.value + dx * along - dy * normal,
           y: y.value + dy * along + dx * normal,
         });
-        p.line(at(-112), at(112), { stroke: 7 });
-        p.line(at(), at(0, 62), { stroke: 6, ink: p.color(1) });
+        p.line(at(-112), at(112), { stroke: 8 });
+        p.line(at(), at(0, 62), { stroke: 8, ink: p.color(1) });
         p.polyline([at(18), at(18, 18), at(0, 18)], {
-          stroke: 4,
+          stroke: 8,
           ink: p.color(1),
         });
         p.circle(at(), 7, { stroke: 0, fill: p.color(0) });
@@ -472,7 +472,7 @@ export const works = [
       });
       const s = Math.max(0.6, h / 22);
       p.line(at(-half * 1.2), at(half * 1.2), {
-        stroke: s * 0.6,
+        stroke: s * 1.15,
         ink: p.color(0.3),
       });
       p.path(
@@ -496,10 +496,11 @@ export const works = [
       );
       const object = at(-half, -h),
         image = at(half, h);
+      const rayInk = p.color(0.32);
       for (const k of [-1, 0, 1]) {
         p.polyline([object, at(0, k * h), image], {
-          stroke: s,
-          ink: p.color(0.32),
+          stroke: s * 1.25,
+          ink: rayInk,
         });
       }
       for (const sign of [-1, 1]) {
@@ -530,7 +531,7 @@ export const works = [
           {
             closed: true,
             stroke: 0,
-            fill: p.color(0.32),
+            fill: rayInk,
           },
         );
       }
