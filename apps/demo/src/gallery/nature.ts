@@ -410,30 +410,70 @@ export const works = [
       });
       const xs = trail.map((a) => a.x),
         ys = trail.map((a) => a.y);
-      const x = Math.min(...xs) - 72,
-        y = Math.min(...ys) - Math.min(85, Math.max(25, Math.min(...ys) - 12));
-      const w = Math.max(...xs) - x + 72,
+      const x = Math.min(...xs) - 64,
+        y = Math.min(...ys) - Math.min(64, Math.max(25, Math.min(...ys) - 12));
+      const w = Math.max(...xs) - x + 64,
         h =
           Math.max(...ys) -
           y +
-          Math.min(85, Math.max(55, g.height - Math.max(...ys) - 12));
+          Math.min(64, Math.max(55, g.height - Math.max(...ys) - 12));
+      const pouchRadius = 36;
+      const radius = (i = 0) => 3 + (11.5 * i) / 80 + 21 * (i / 80) ** 15;
+      const cx = x + w / 2,
+        cy = y + h / 2;
+      let scale = 1;
       const q = (u = 0, v = 0, a = 0, b = 0) => ({
-        x: x + w * u,
-        y: y + h * v,
-        outDx: a * w,
-        outDy: b * h,
+        x: cx + scale * w * (u - 0.5),
+        y: cy + scale * h * (v - 0.5),
+        outDx: scale * a * w,
+        outDy: scale * b * h,
       });
+      const bottom = () => q(0.71, 1, -0.3);
+      const blade = () => [
+        q(0, 0.79, 0, -0.79),
+        q(0.31, 0, 0.32, 0),
+        q(1, 0.18, 0, 0.82),
+        bottom(),
+      ];
+      // The chords lie inside the convex leaf. Expand it until each
+      // chord clears both round ends of every stroke and the final pouch.
+      // Each sample also starts the next, wider segment. Leave 9 units
+      // for the outline and a visible gap.
+      const disks = trail.map(({ x, y }, i) => ({
+        x: x - cx,
+        y: y - cy,
+        r: (i === 80 ? pouchRadius : radius(i + 1)) + 9,
+      }));
+
+      let a = bottom();
+      for (const b of blade()) {
+        let px = a.x,
+          py = a.y;
+        for (let j = 1; j <= 6; j++) {
+          const t = j / 6,
+            u = 1 - t;
+          const blend = t * t * (3 - 2 * t),
+            handle = 3 * u * u * t;
+          const ex = a.x + (b.x - a.x) * blend + a.outDx * handle;
+          const ey = a.y + (b.y - a.y) * blend + a.outDy * handle;
+          const nx = ey - py,
+            ny = px - ex;
+          const len = Math.hypot(nx, ny);
+          const offset = nx * (px - cx) + ny * (py - cy);
+          let reach = 0;
+          for (const disk of disks) {
+            const distance = disk.x * nx + disk.y * ny + disk.r * len;
+            if (distance > reach) reach = distance;
+          }
+          scale = Math.max(scale, reach / offset);
+          px = ex;
+          py = ey;
+        }
+        a = b;
+      }
       const green = p.color(0.32);
-      p.path(
-        [
-          q(0, 0.79, 0, -0.8),
-          q(0.31, 0, 0.32, 0),
-          q(1, 0.18, 0, 0.81),
-          q(0.71, 1, -0.3, 0),
-        ],
-        { closed: true, ink: green, stroke: 6 },
-      );
-      p.line(q(-0.017, 0.8), q(1, 0.18), { ink: green, stroke: 5 });
+      p.path(blade(), { closed: true, ink: green, stroke: 6 });
+      p.line(q(0, 0.79), q(1, 0.18), { ink: green, stroke: 5 });
       for (let i = 1; i <= 5; i++) {
         const u = i * 0.15,
           v = 0.79 - 0.61 * u;
@@ -453,12 +493,12 @@ export const works = [
         if (i)
           p.line(prev, a, {
             ink: mine,
-            stroke: 6 + (23 * i) / 80 + 42 * (i / 80) ** 15,
+            stroke: 2 * radius(i),
             lineCap: "round",
           });
         prev = a;
       }
-      p.circle(prev, 36, { fill: mine, stroke: 0 });
+      p.circle(prev, pouchRadius, { fill: mine, stroke: 0 });
       p.circle(prev, 17, { fill: "#0c0c15", stroke: 0 });
     },
   },

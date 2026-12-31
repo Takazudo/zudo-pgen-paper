@@ -265,3 +265,94 @@ test("pen handles, closure and zero-length input", async () => {
     );
   }
 });
+
+// A convex leaf contains a round-ended stroke if both end disks fit.
+// Check the inward distance to every chord using an independent fine mesh.
+function checkLeaf(drawing, gesture) {
+  const [leaf] = drawing.commands;
+  assert.ok(leaf.closed);
+  const lines = drawing.commands.filter((c) => c.lineCap === "round");
+  assert.equal(lines.length, 80);
+  near(lines[0].points[0].x, gesture.points[0].x);
+  near(lines[0].points[0].y, gesture.points[0].y);
+  const disks = lines.flatMap((c) =>
+    c.points.map(({ x, y }) => ({ x, y, r: c.stroke / 2 })),
+  );
+  const [pouch, hole] = drawing.commands.slice(-2);
+  const last = gesture.closed ? gesture.points[0] : gesture.points.at(-1);
+  for (const circle of [pouch, hole]) {
+    assert.deepEqual(center(circle), { x: last.x, y: last.y });
+    assert.equal(circle.box.width, circle.box.height);
+    disks.push({ ...center(circle), r: circle.box.width / 2 });
+  }
+  assert.ok(pouch.box.width > hole.box.width && hole.box.width > 0);
+  let margin = Infinity;
+  for (const [i, a] of leaf.points.entries()) {
+    const b = leaf.points[(i + 1) % leaf.points.length];
+    let prev = a;
+    for (let j = 1; j <= 500; j++) {
+      const t = j / 500,
+        u = 1 - t;
+      const coord = (x, dx, y, dy) =>
+        u ** 3 * x +
+        3 * u * u * t * (x + dx) +
+        3 * u * t * t * (y + dy) +
+        t ** 3 * y;
+      const end = {
+        x: coord(a.x, a.outDx, b.x, b.inDx),
+        y: coord(a.y, a.outDy, b.y, b.inDy),
+      };
+      const dx = end.x - prev.x,
+        dy = end.y - prev.y;
+      const length = Math.hypot(dx, dy);
+      for (const disk of disks) {
+        const distance =
+          (dx * (disk.y - prev.y) - dy * (disk.x - prev.x)) / length;
+        margin = Math.min(margin, distance - disk.r - leaf.stroke / 2);
+      }
+      prev = end;
+    }
+  }
+  assert.ok(
+    margin > 0,
+    `Leaf clearance ${margin} for ${JSON.stringify(gesture)}`,
+  );
+}
+
+test("leaf encloses the whole mine and exit for either diagonal, handles and closure", async () => {
+  const work = works.find((w) => w.id === "pg-nature-leaf-miner");
+  checkLeaf(await runWork(work), {
+    points: [
+      { x: 105, y: 512 },
+      { x: 1100, y: 310 },
+    ],
+    closed: false,
+  });
+  const a = { x: 200, y: 180 },
+    b = { x: 950, y: 600 },
+    c = { x: 200, y: 600 },
+    d = { x: 950, y: 180 };
+  for (const points of [
+    [a, b],
+    [b, a],
+    [c, d],
+    [d, c],
+    [a, a],
+    [a, d],
+    [a, c],
+    [
+      { ...a, outDx: 520, outDy: -250 },
+      { ...b, inDx: -440, inDy: 390 },
+    ],
+  ]) {
+    const gesture = { points, closed: false };
+    checkLeaf(await runWork(work, gesture), gesture);
+  }
+  for (const points of [
+    [a, d, b, c],
+    [{ ...a, inDy: 220, outDx: 340 }, d, { ...b, inDx: -150, outDy: 100 }],
+  ]) {
+    const gesture = { points, closed: true };
+    checkLeaf(await runWork(work, gesture), gesture);
+  }
+});
