@@ -7,6 +7,8 @@ import {
   type Drawing,
   type PaperErrorCode,
 } from "@takazudo/zudo-pgen-paper";
+import { gallery } from "./gallery/client.js";
+import type { Summary } from "./gallery/types.js";
 import { capture } from "./gesture.js";
 import { History, flatten, frame, marks } from "./scene.js";
 import {
@@ -93,7 +95,8 @@ function studio({ tools, scene }: Examples) {
   );
   let serial = 0,
     active: string | undefined;
-  let selected = tools[0]!;
+  type Selection = Tool & Partial<Pick<Summary, "useEn" | "useJa">>;
+  let selected: Selection = tools[0]!;
   let tool = { ...selected };
   let editing = false;
   let preview: Drawing | undefined;
@@ -121,6 +124,7 @@ function studio({ tools, scene }: Examples) {
     toolButtons.push(b);
   }
   tools.forEach(addTool);
+  const works = gallery(t, select);
   for (const palette of Object.keys(palettes) as Palette[]) {
     const b = document.createElement("button");
     b.title = palette;
@@ -213,7 +217,13 @@ function studio({ tools, scene }: Examples) {
       : label(tool);
     $("original").hidden = editing;
     $("editing").hidden = !editing;
-    button("remix").hidden = tools.indexOf(selected) >= 3;
+    const index = tools.indexOf(selected);
+    button("remix").hidden = index < 0 || index >= 3;
+    button("works").disabled = editing;
+    button("works").setAttribute("aria-pressed", String(index < 0));
+    $("usage").hidden = index >= 0;
+    $("usage").textContent =
+      index < 0 ? t(selected.useEn!, selected.useJa!) : "";
     source.readOnly = !editing;
     $("countRow").hidden = !editing && !tool.source.includes("g.count");
     input("count").value = String(tool.count);
@@ -262,7 +272,7 @@ function studio({ tools, scene }: Examples) {
     message("");
     refresh();
   }
-  function select(item: Tool) {
+  function select(item: Selection) {
     gesture.reset();
     selected = item;
     tool = { ...item };
@@ -274,7 +284,9 @@ function studio({ tools, scene }: Examples) {
   function duplicate(remix: boolean) {
     gesture.reset();
     if (remix) {
-      const variant = tools[tools.indexOf(selected) + 3]!;
+      const index = tools.indexOf(selected);
+      if (index < 0 || index >= 3) return;
+      const variant = tools[index + 3]!;
       tool = { ...variant };
     }
     input("name").value = t("My ", "マイ ") + label(tool);
@@ -454,7 +466,7 @@ function studio({ tools, scene }: Examples) {
     });
   };
   document.addEventListener("keydown", (e) => {
-    if (dialog.open || e.isComposing) return;
+    if (dialog.open || works.open || e.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       void run();
