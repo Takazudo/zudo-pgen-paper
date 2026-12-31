@@ -1,0 +1,73 @@
+name: Paper runner smoke c3514653
+run-name: Paper runner smoke c3514653 ${{ github.sha }}
+
+on:
+  push:
+    branches: [diag/paper-runner-smoke-c3514653-1260]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-runner-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    # Static proposal only. No qualified runner or new execution approval.
+    if: >-
+      github.repository == 'Takazudo/zudo-pgen-paper' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/diag/paper-runner-smoke-c3514653-1260' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_number == '1' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require just the two additions on frozen S0
+        run: |
+          set -euo pipefail
+          base=6b5dfff69025d316207893ca3f742afeeb8c5a7b
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --no-renames --name-status "$base" HEAD)" = "$(printf 'A\t.github/workflows/paper-runner-smoke.yml\nA\tscripts/diagnostics/paper-runner-smoke.mjs')"
+          test "$(git ls-tree HEAD -- .github/workflows/paper-runner-smoke.yml scripts/diagnostics/paper-runner-smoke.mjs | grep -c '^100644 blob ')" = 2
+          echo '00f297fc1b464a571553281e6d9dbbe7427591300f0166f570a18a7c55cfc2ae  scripts/diagnostics/paper-runner-smoke.mjs' | sha256sum --check
+          echo 'b2ad067d331ef893e5506742c50490c50dd33353f7e1177ce15f83efd9c42f6c  package-lock.json' | sha256sum --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Prepare the package and demo worker before measurement
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 11.21.3
+          node scripts/diagnostics/paper-runner-smoke.mjs --self-test
+          npm ci --no-audit --no-fund --fetch-retries=0
+          npm run build:package
+          cd apps/demo
+          node ../prepare.mjs
+          node prepare.mjs
+          ../../node_modules/.bin/zfb build --strict-broken
+      - name: Install the locked full Chromium build
+        timeout-minutes: 3
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      - name: Qualify this allocation only
+        timeout-minutes: 2
+        env:
+          PAPER_RUNNER: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: |
+          set -euo pipefail
+          git diff --exit-code --quiet HEAD
+          PAPER_NPM="$(npm --version)" node scripts/diagnostics/paper-runner-smoke.mjs --hosted
