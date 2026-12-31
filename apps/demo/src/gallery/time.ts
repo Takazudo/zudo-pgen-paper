@@ -486,6 +486,10 @@ export const works = [
         if (distance > 0) r = Math.min(r, distance * 0.12);
       }
       r = Math.max(1.5, r);
+      // Outer radius plus both half strokes is 1.32r. A cubic stays inside
+      // the box of its four controls, even when it doubles back on a stop.
+      const clearance = r * 1.33;
+      const clearance2 = clearance * clearance;
       for (const [i, a] of path.entries()) {
         if (i === path.length - 1 && !g.closed) break;
         const b = path[i + 1] ?? first;
@@ -495,6 +499,14 @@ export const works = [
           oy = a.outDy ?? 0;
         const ix = b.inDx ?? 0,
           iy = b.inDy ?? 0;
+        // Reject distant stops once per leg, using its entire control box.
+        const x0 = Math.min(a.x, a.x + ox, b.x + ix, b.x) - clearance;
+        const x1 = Math.max(a.x, a.x + ox, b.x + ix, b.x) + clearance;
+        const y0 = Math.min(a.y, a.y + oy, b.y + iy, b.y) - clearance;
+        const y1 = Math.max(a.y, a.y + oy, b.y + iy, b.y) + clearance;
+        const near = path.filter(
+          (q) => q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1,
+        );
         function point(t = 0) {
           const u = 1 - t,
             f = t * t * (3 - 2 * t),
@@ -519,28 +531,77 @@ export const works = [
         const n = 2 + Math.floor((i + 1) * extra) - Math.floor(i * extra);
         const step = (end - start) / n;
         // A cubic subcurve's handles are its endpoint derivatives times span / 3.
-        function anchor(t = 0, incoming = false) {
-          const u = 1 - t,
-            span = step * 0.82;
+        function anchor(t = 0, span = 0) {
+          const u = 1 - t;
           const chord = 2 * t * u,
             left = u * (1 - 3 * t),
             right = t * (2 - 3 * t);
           const { x, y } = point(t);
           const hx = span * (chord * dx + left * ox + right * ix);
           const hy = span * (chord * dy + left * oy + right * iy);
-          return incoming
-            ? { x, y, inDx: -hx, inDy: -hy }
-            : { x, y, outDx: hx, outDy: hy };
+          return { x, y, hx, hy };
+        }
+        function outside(from = anchor(), to = anchor()) {
+          const x = from.x + from.hx,
+            y = from.y + from.hy;
+          const u = to.x + to.hx,
+            v = to.y + to.hy;
+          const left = Math.min(from.x, x, u, to.x);
+          const right = Math.max(from.x, x, u, to.x);
+          const top = Math.min(from.y, y, v, to.y);
+          const bottom = Math.max(from.y, y, v, to.y);
+          for (const stop of near) {
+            const gapX = Math.max(left - stop.x, stop.x - right, 0);
+            if (gapX > clearance) continue;
+            const gapY = Math.max(top - stop.y, stop.y - bottom, 0);
+            if (gapX * gapX + gapY * gapY <= clearance2) return false;
+          }
+          return true;
         }
         for (const [j, ink] of inks.entries()) {
           if (j === n) break;
           const t = start + step * (j + 0.09),
-            s = t + step * 0.82;
-          p.path([anchor(t), anchor(s, true)], {
-            ink,
-            stroke: r * 0.48,
-            lineCap: "butt",
-          });
+            span = step * 0.82;
+          let from = anchor(t, span),
+            to = anchor(t + span, -span),
+            stroke = r * 0.48;
+          if (!outside(from, to)) {
+            // Keep a contiguous clear run. Long bands on sparse walks can
+            // afford finer cuts without increasing the dense-walk budget.
+            const cuts = path.length * n <= 8 ? 16 : 4;
+            const part = span / cuts;
+            let run = 0,
+              best = 0,
+              last = 0;
+            for (let k = 1; k <= cuts; k++) {
+              const left = anchor(t + (k - 1) * part, part);
+              const right = anchor(t + k * part, -part);
+              run = outside(left, right) ? run + 1 : 0;
+              if (run > best) {
+                best = run;
+                last = k;
+              }
+            }
+            if (!best) continue;
+            from = anchor(t + (last - best) * part, best * part);
+            to = anchor(t + last * part, -best * part);
+            if (best < cuts) {
+              const chord = Math.hypot(to.x - from.x, to.y - from.y);
+              if (chord < 1) continue;
+              stroke = Math.min(stroke, chord / 2);
+            }
+          }
+          p.path(
+            [
+              { x: from.x, y: from.y, outDx: from.hx, outDy: from.hy },
+              { x: to.x, y: to.y, inDx: to.hx, inDy: to.hy },
+            ],
+            {
+              ink,
+              stroke,
+              lineCap: "butt",
+            },
+          );
         }
       }
       const ink = p.color(0.35);

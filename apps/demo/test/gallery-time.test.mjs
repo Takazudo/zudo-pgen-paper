@@ -331,6 +331,77 @@ test("Walking bands stay between concentric rest pairs and a closed walk adds th
   assert.equal(bands(closed.commands).length, forward.length * 2);
 });
 
+function checkWalkingClearance(commands) {
+  const stops = rings(commands).map((ring) => ({
+    ...center(ring),
+    radius: (ring.box.width + ring.stroke) / 2,
+  }));
+  for (const band of commands.filter((c) => c.type === "path")) {
+    assert.equal(band.points.length, 2);
+    const [a, b] = band.points;
+    const p = { x: a.x + a.outDx, y: a.y + a.outDy };
+    const q = { x: b.x + b.inDx, y: b.y + b.inDy };
+    // Evaluate the emitted cubic independently of the input parameterization.
+    for (let k = 0; k <= 128; k++) {
+      const t = k / 128,
+        u = 1 - t;
+      const at = (axis) =>
+        u ** 3 * a[axis] +
+        3 * u * t * (u * p[axis] + t * q[axis]) +
+        t ** 3 * b[axis];
+      const point = { x: at("x"), y: at("y") };
+      for (const stop of stops) {
+        const gap = distance(point, stop) - stop.radius - band.stroke / 2;
+        assert.ok(gap > 0, `Band enters a stop at t=${t}, clearance ${gap}`);
+      }
+    }
+  }
+}
+
+test("Walking bands cannot loop back through a rest between clear endpoints", async () => {
+  // On the first leg t=0.4 is (219.2,300), inside the starting ring.
+  const forward = [
+    { x: 200, y: 300, outDx: 0, outDy: 300 },
+    { x: 500, y: 300, inDx: -300, inDy: -450 },
+  ];
+  const reverse = [
+    { x: 500, y: 300, outDx: -300, outDy: -450 },
+    { x: 200, y: 300, inDx: 0, inDy: 300 },
+  ];
+  for (const points of [forward, reverse]) {
+    for (const closed of [false, true]) {
+      const { commands } = await runWork(
+        works[7],
+        { points, closed },
+        { count: 2 },
+      );
+      const stops = rings(commands);
+      assert.equal(stops.length, 4);
+      close(stops[0].box.width / 2, 36);
+      assert.ok(commands.length >= stops.length + (closed ? 4 : 2));
+      checkWalkingClearance(commands);
+      for (const band of commands.filter((c) => c.type === "path")) {
+        const [from, to] = band.points;
+        assert.ok(distance(from, to) > band.stroke && band.stroke > 1);
+      }
+    }
+  }
+  // A third stop lies on the first leg, away from either endpoint.
+  const points = [
+    { x: 100, y: 300 },
+    { x: 900, y: 300 },
+    { x: 340, y: 300 },
+  ];
+  const { commands } = await runWork(
+    works[7],
+    { points, closed: false },
+    { count: 2 },
+  );
+  assert.equal(rings(commands).length, 6);
+  assert.ok(commands.length >= 10);
+  checkWalkingClearance(commands);
+});
+
 test("Dense walks keep the closing leg, paired stops and curved two-anchor bands", async () => {
   const points = Array.from({ length: 16 }, (_, i) => ({
     x: Math.round(600 + 360 * Math.cos((i * Math.PI) / 8)),
@@ -349,6 +420,7 @@ test("Dense walks keep the closing leg, paired stops and curved two-anchor bands
     [64, 42],
   ]) {
     const { commands } = await runWork(works[7], walk, { count });
+    checkWalkingClearance(commands);
     const stops = rings(commands);
     const bands = commands.filter((c) => c.type === "path");
     assert.equal(stops.length, points.length * 2);
