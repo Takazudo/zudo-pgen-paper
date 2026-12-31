@@ -283,3 +283,95 @@ test("Every split conserves ribbon width, also reversed and with coincident targ
       );
   }
 });
+
+test("Repeated peak and trough anchors retain exactly one interior mark", async () => {
+  const start = { x: 120, y: 520 };
+  const end = { x: 980, y: 590 };
+  for (const y of [340, 680]) {
+    const turn = { x: 620, y };
+    const [, mark] = await draw("profile-extrema", {
+      points: [start, turn, end],
+      closed: false,
+    });
+    assert.equal(mark.type, y === 340 ? "path" : "ellipse");
+    for (const repeats of [2, 4]) {
+      const points = [start, ...Array(repeats).fill(turn), end];
+      const [curve, ...marks] = await draw("profile-extrema", {
+        points,
+        closed: false,
+      });
+      assert.equal(curve.points.length, points.length);
+      assert.deepEqual(marks, [mark]);
+    }
+  }
+  // A loop can share both anchors without being stationary.
+  const [loop, ...marks] = await draw("profile-extrema", {
+    points: [
+      { ...start, outDx: 90, outDy: -100 },
+      { ...start, inDx: -90, inDy: -100 },
+    ],
+    closed: true,
+  });
+  assert.ok(loop.closed);
+  assert.equal(marks.length, 1);
+  near(marks[0].points[0].y + 24, start.y - 75);
+});
+
+test("Closing along the baseline preserves both sets of hatches at different slopes", async () => {
+  const example = await draw("baseline-area");
+  const original = example.at(-1).points;
+  assert.equal(example.length, 38);
+  for (const points of [
+    original,
+    original.map((p, i) => (i === 0 ? { ...p, outDy: -410 } : p)),
+    original.map((p) => ({
+      ...p,
+      y: 800 - p.y,
+      inDy: -p.inDy,
+      outDy: -p.outDy,
+    })),
+  ]) {
+    const open = await draw("baseline-area", { points, closed: false });
+    const closed = await draw("baseline-area", { points, closed: true });
+    assert.ok(closed.at(-1).closed);
+    assert.deepEqual(closed.slice(0, -1), open.slice(0, -1));
+    const [a, b] = closed.at(-2).points;
+    const side = (q) => (q.y - a.y) * (b.x - a.x) - (q.x - a.x) * (b.y - a.y);
+    const signs = new Set();
+    for (const line of closed.slice(0, -2)) {
+      const [start, end] = line.points;
+      near(side(start), 0);
+      signs.add(Math.sign(side(end)));
+    }
+    assert.deepEqual(signs, new Set([-1, 1]));
+  }
+});
+
+test("Dense pen traces leave room for auxiliary geometry and preserve both endpoints", async () => {
+  for (const n of [3999, 4000]) {
+    const points = Array.from({ length: n }, (_, j) => ({
+      x: 100 + (j % 950),
+      y: j % 2 === 0 ? 210 : 230,
+    }));
+    for (const suffix of ["profile-extrema", "baseline-area"]) {
+      const commands = await draw(suffix, { points, closed: false });
+      const vertices = commands.reduce(
+        (sum, c) => sum + (c.points?.length ?? 0),
+        0,
+      );
+      assert.ok(vertices <= 4000);
+      const trace =
+        suffix === "profile-extrema" ? commands[0] : commands.at(-1);
+      assert.equal(trace.closed, false);
+      assert.equal(
+        trace.points.length,
+        suffix === "profile-extrema" ? n : 3998,
+      );
+      for (const j of [0, -1]) {
+        near(distance(trace.points.at(j), points.at(j)), 0);
+        if (suffix === "baseline-area")
+          near(distance(commands[0].points.at(j), points.at(j)), 0);
+      }
+    }
+  }
+});

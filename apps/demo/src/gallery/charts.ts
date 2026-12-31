@@ -314,9 +314,11 @@ export const works = [
       const points = g.points;
       const first = points[0];
       p.path(points, { closed: g.closed, stroke: 9 });
+      // Keep every profile anchor. A peak needs three additional vertices.
+      const limit = Math.min(g.count, Math.floor((4000 - points.length) / 3));
       let marks = 0;
       function mark(x = 0, y = 0, peak = false) {
-        if (marks >= g.count) return;
+        if (marks >= limit) return;
         marks++;
         if (peak) {
           p.path(
@@ -336,6 +338,7 @@ export const works = [
       }
       let incoming = 0;
       for (const [i, a] of points.entries()) {
+        if (marks >= limit) break;
         const b = points[i + 1] ?? (g.closed ? points[0] : undefined);
         if (!b) break;
         const x1 = a.x + (a.outDx ?? 0),
@@ -345,6 +348,17 @@ export const works = [
         const u = y1 - a.y,
           v = y2 - y1,
           w = b.y - y2;
+        // A stationary segment has no slope. Keep the last incoming slope
+        // across repeated anchors, but still inspect loops with handles.
+        if (
+          a.x === b.x &&
+          a.y === b.y &&
+          x1 === a.x &&
+          x2 === a.x &&
+          y1 === a.y &&
+          y2 === a.y
+        )
+          continue;
         // At a corner, compare the first nonzero slopes on either side.
         const outgoing = u || v || w;
         if (i < points.length - 1 && incoming * outgoing < 0)
@@ -373,7 +387,6 @@ export const works = [
             2 * A * t + B > 0,
           );
         }
-        if (marks >= g.count) break;
       }
       if (
         first &&
@@ -433,6 +446,9 @@ export const works = [
           local(r.x + (r.inDx ?? 0), r.y + (r.inDy ?? 0)),
           local(r.x, r.y),
         ];
+        // The closing edge can lie on the baseline. Its projection is zero
+        // up to roundoff and must not hide the nearest off-axis hit.
+        if (controls.every((c) => Math.abs(c.v) < 1e-9)) continue;
         const u = cubic(...controls.map((c) => c.u)),
           v = cubic(...controls.map((c) => c.v));
         for (const side of [0, -1, 1]) {
@@ -486,7 +502,7 @@ export const works = [
               }
               const t = (left + right) / 2;
               if (!side) crossings.push(u(t));
-              else if (side * v(t) > 0) {
+              else if (side * v(t) > 1e-9) {
                 const index = 2 * k + (side > 0 ? 1 : 0);
                 hits[index] = Math.min(hits[index], Math.abs(v(t)));
               }
@@ -507,7 +523,18 @@ export const works = [
         });
       }
       p.line(world(), world(span), { stroke: 5, ink: p.color(0.25) });
-      p.path(g.points, { closed: g.closed, stroke: 9 });
+      // Reserve two anchors for the baseline. Only the two largest inputs
+      // need thinning. Spread omissions through the interior, keeping both ends.
+      const excess = g.points.length - (4000 - 2);
+      const curve =
+        excess > 0
+          ? g.points.filter(
+              (_, i) =>
+                i !== Math.floor(g.points.length / (excess + 1)) &&
+                !(excess === 2 && i === Math.floor((2 * g.points.length) / 3)),
+            )
+          : g.points;
+      p.path(curve, { closed: g.closed, stroke: 9 });
     },
   },
   {
