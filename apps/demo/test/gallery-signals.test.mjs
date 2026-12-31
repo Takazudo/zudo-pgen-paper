@@ -1,0 +1,270 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { works } from "../src/gallery/signals.ts";
+import { runWork } from "./gallery-helpers.mjs";
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+const delta = (a, b) => ({ x: b.x - a.x, y: b.y - a.y });
+const dot = (a, b) => a.x * b.x + a.y * b.y;
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+function same(a, b) {
+  near(a.x, b.x);
+  near(a.y, b.y);
+}
+const center = ({ box: b }) => ({
+  x: b.x + b.width / 2,
+  y: b.y + b.height / 2,
+});
+const sample = { box: { x: 100, y: 90, width: 600, height: 300 } };
+
+test("sample holds start at sine samples and change only at the clock edges", async () => {
+  const [axis, wave, stairs, ...dots] = (
+    await runWork(works[0], sample, { count: 8 })
+  ).commands;
+  assert.ok(wave.points.some((a) => a.outDy !== 0));
+  near(axis.points[0].y, 240);
+  assert.equal(dots.length, 8);
+  for (const [i, d] of dots.entries()) {
+    const [a, b] = stairs.points.slice(i * 2);
+    same(a, center(d));
+    same(a, wave.points[i * 3]);
+    near(a.y, 240 - 117 * Math.sin((3 * Math.PI * i) / 8));
+    near(b.x, 100 + 75 * (i + 1));
+    near(a.y, b.y);
+    if (i) near(stairs.points[i * 2 - 1].x, a.x);
+  }
+});
+
+test("both pulse trains encode 10110010 on the same clock", async () => {
+  const c = (await runWork(works[1], sample)).commands;
+  const [upper, lower] = c.slice(-2);
+  const ticks = c.filter((m) => m.points?.length === 2);
+  assert.equal(ticks.length, 9);
+  for (const [i, bit] of [..."10110010"].entries()) {
+    const [a, b] = upper.points.slice(2 * i);
+    const [start, left, right, end] = lower.points.slice(4 * i);
+    near(a.x, ticks[i].points[0].x);
+    near(b.x, ticks[i + 1].points[0].x);
+    near(start.x, a.x);
+    near(end.x, b.x);
+    near(left.x, mid(a, b).x);
+    near(right.x, left.x);
+    near(a.y, b.y);
+    near(start.y, left.y);
+    near(end.y, right.y);
+    assert.equal(a.y < 165, bit === "1");
+    assert.equal(left.y > right.y, bit === "1");
+  }
+});
+
+test("logarithmic decades, bracket and vertical guide share one low-pass corner", async () => {
+  const c = (await runWork(works[2], sample)).commands;
+  const ticks = c.slice(1, -4);
+  for (const [i, tick] of ticks.entries()) {
+    const frequency = ((i % 9) + 1) * 10 ** Math.floor(i / 9);
+    near(tick.points[0].x, 100 + 200 * Math.log10(frequency));
+  }
+  const [bracket, guide, curve, dot] = c.slice(-4);
+  const [start, knee, end] = curve.points;
+  near(start.y, knee.y);
+  assert.ok(end.y > knee.y);
+  near(bracket.points[0].x, start.x);
+  near(bracket.points.at(-1).x, knee.x);
+  for (const point of guide.points) near(point.x, knee.x);
+  same(knee, center(dot));
+});
+
+test("the resultant is the diagonal and its projections meet at right angles", async () => {
+  const [legs, , far, A, headA, B, headB, sum, head] = (
+    await runWork(works[3], sample)
+  ).commands;
+  const [o, a] = A.points,
+    [, b] = B.points,
+    [, tip] = sum.points;
+  same(o, B.points[0]);
+  same(o, sum.points[0]);
+  same(a, headA.points[0]);
+  same(b, headB.points[0]);
+  same(tip, head.points[0]);
+  same(delta(o, a), delta(b, tip));
+  same(delta(o, b), delta(a, tip));
+  assert.deepEqual(far.points, [a, tip, b]);
+  const [base, foot, top] = legs.points;
+  same(base, o);
+  same(top, tip);
+  near(dot(delta(o, foot), delta(foot, tip)), 0);
+});
+
+test("switching arrows traverse a closed loop with distinct trip and reset points", async () => {
+  const [loop, ...arrows] = (await runWork(works[4], sample)).commands.slice(4);
+  assert.ok(loop.closed);
+  const [a, b, c, d] = loop.points;
+  near(a.x, d.x);
+  near(b.x, c.x);
+  assert.ok(a.x < b.x && b.y > c.y);
+  near(arrows[1].points[1].x, b.x);
+  near(arrows[3].points[1].x, a.x);
+  for (const [
+    i,
+    {
+      points: [left, tip, right],
+    },
+  ] of arrows.entries()) {
+    const edge = delta(loop.points[i], loop.points[(i + 1) % 4]);
+    assert.ok(dot(edge, delta(mid(left, right), tip)) > 0);
+  }
+});
+
+test("ten vernier divisions span nine main divisions with a unique match and separate zero", async () => {
+  for (const count of [2, 6, 9]) {
+    const c = (await runWork(works[5], sample, { count })).commands;
+    const ticks = (rows) => rows.map((m) => m.points[0].x);
+    const main = ticks(c.slice(1, 15)),
+      sub = ticks(c.slice(16, 27));
+    near(sub[10] - sub[0], main[9] - main[0]);
+    near(sub[0] - main[1], (count * (main[1] - main[0])) / 10);
+    assert.deepEqual(
+      sub.filter((x) => main.some((u) => Math.abs(x - u) < 1e-6)),
+      [sub[count]],
+    );
+    near(center(c.at(-2)).x, sub[count]);
+    near(c.at(-1).points[0].x, sub[0]);
+  }
+});
+
+test("opposite crossings inside one cubic are interpolated, a touch alone is ignored", async () => {
+  // x = 100 + 300t and y = 490 - 480t(1-t), crossing 400 at 1/4 and 3/4.
+  const trace = (bend) =>
+    runWork(works[6], {
+      closed: false,
+      points: [
+        { x: 100, y: 490, outDx: 100, outDy: bend },
+        { x: 400, y: 490, inDx: -100, inDy: bend },
+      ],
+    });
+  const [line, path, up, down] = (await trace(-160)).commands;
+  near(line.points[0].y, 400);
+  near(path.points[0].outDy, -160);
+  near(up.points[0].x, 175);
+  near(down.points[0].x, 325);
+  assert.ok(up.closed && down.closed);
+  assert.ok(up.points[0].y < 400 && down.points[0].y > 400);
+  assert.equal((await trace(-120)).commands.length, 2);
+  const closed = await runWork(works[6], {
+    closed: true,
+    points: [
+      { x: 0, y: 500 },
+      { x: 200, y: 400 },
+      { x: 300, y: 100 },
+    ],
+  });
+  assert.equal(closed.commands.length, 4);
+  near(closed.commands[2].points[0].x, 200);
+  near(closed.commands[3].points[0].x, 75);
+});
+
+test("tangents use the cubic derivative and normals and square corners are perpendicular", async () => {
+  for (const bend of [-120, 60]) {
+    const { commands } = await runWork(
+      works[7],
+      {
+        closed: false,
+        points: [
+          { x: 100, y: 400, outDx: 100, outDy: bend },
+          { x: 400, y: 400, inDx: -100 },
+        ],
+      },
+      { count: 2 },
+    );
+    for (const [i, t] of [0.25, 0.75].entries()) {
+      const [line, normal, square, mark] = commands.slice(1 + i * 4);
+      const d = delta(...line.points);
+      const [a, b, c] = square.points;
+      const contact = center(mark);
+      same(contact, { x: 100 + 300 * t, y: 400 + 3 * t * (1 - t) ** 2 * bend });
+      same(contact, mid(...line.points));
+      near(d.y / d.x, (3 * bend * (1 - t) * (1 - 3 * t)) / 300);
+      near(dot(d, delta(...normal.points)), 0);
+      near(dot(delta(a, b), delta(b, c)), 0);
+      same(delta(a, b), delta(contact, c));
+    }
+  }
+});
+
+const pair = [
+  { x: 80, y: 160, width: 140, height: 180 },
+  { x: 680, y: 370, width: 180, height: 140 },
+];
+test("three rays meet at the inverted image for either object order", async () => {
+  for (const targets of [pair, [...pair].reverse()]) {
+    const [axis, lens, ...rest] = (await runWork(works[8], { targets }))
+      .commands;
+    const [a, b] = targets.map((box) => center({ box }));
+    const [object, image] = [rest[3], rest[7]];
+    same(object.points[0], a);
+    same(image.points[0], b);
+    const origin = mid(a, b);
+    same(mid(...lens.points), origin);
+    same(mid(...axis.points), origin);
+    const tip = object.points[1],
+      inverted = image.points[1];
+    same(mid(tip, inverted), origin);
+    near(dot(delta(a, tip), delta(a, b)), 0);
+    assert.ok(dot(delta(a, tip), delta(b, inverted)) < 0);
+    for (const ray of rest.slice(0, 3)) {
+      same(ray.points[0], tip);
+      same(ray.points[2], inverted);
+      near(dot(delta(origin, ray.points[1]), delta(a, b)), 0);
+    }
+    same(rest[1].points[1], origin);
+    const heads = rest.slice(11);
+    assert.equal(heads.length, 2);
+    for (const {
+      points: [point, l, r],
+    } of heads) {
+      const direction = delta(mid(l, r), point);
+      assert.ok(dot(direction, delta(a, b)) > 0);
+      near(dot(direction, delta(a, tip)), 0);
+    }
+  }
+});
+
+test("feedback returns outside the direct route and enters the negative port", async () => {
+  const [
+    input,
+    node,
+    forward,
+    back,
+    ,
+    ,
+    inHead,
+    outHead,
+    backHead,
+    returnHead,
+    plus,
+    bar,
+    minus,
+  ] = (await runWork(works[9], { targets: pair })).commands;
+  const [a, b] = pair.map((box) => center({ box }));
+  same(input.points[0], a);
+  same(forward.points[1], b);
+  same(inHead.points[0], input.points[1]);
+  same(back.points[0], b);
+  const [start, corner, turn, port] = back.points;
+  const direct = delta(a, b);
+  near(dot(direct, delta(start, corner)), 0);
+  assert.ok(dot(direct, delta(corner, turn)) < 0);
+  const headDirection = (m) =>
+    delta(mid(m.points[1], m.points[2]), m.points[0]);
+  assert.ok(dot(direct, headDirection(outHead)) > 0);
+  assert.ok(dot(direct, headDirection(backHead)) < 0);
+  same(returnHead.points[0], port);
+  assert.ok(dot(delta(port, center(node)), headDirection(returnHead)) > 0);
+  near(
+    Math.hypot(port.x - center(node).x, port.y - center(node).y),
+    node.box.width / 2,
+  );
+  same(center(node), mid(...plus.points));
+  near(dot(delta(...plus.points), delta(...bar.points)), 0);
+  near(dot(delta(...minus.points), delta(turn, port)), 0);
+});
