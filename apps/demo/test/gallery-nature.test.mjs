@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { works } from "../src/gallery/nature.ts";
+import { runWork } from "./gallery-helpers.mjs";
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
+const center = ({ box: b }) => ({
+  x: b.x + b.width / 2,
+  y: b.y + b.height / 2,
+});
+const span = ({ points }, key = "x") => {
+  const v = points.map((a) => a[key]);
+  return Math.max(...v) - Math.min(...v);
+};
+const direction = ({ points: [a, b] }) => Math.sign(b.y - a.y);
+const customBox = { box: { x: 370, y: 90, width: 445, height: 620 } };
+const pen = {
+  points: [
+    { x: 170, y: 415, outDx: 320, outDy: 400 },
+    { x: 960, y: 384, inDx: -280, inDy: -410 },
+  ],
+  closed: false,
+};
+const pair = {
+  targets: [
+    { x: 790, y: 320, width: 180, height: 160 },
+    { x: 170, y: 320, width: 180, height: 160 },
+  ],
+};
+
+function study(suffix, inspect) {
+  const id = "pg-nature-" + suffix;
+  test(id, async () => {
+    const work = works.find((w) => w.id === id);
+    assert.ok(work);
+    const gesture = { box: customBox, pen, pair }[work.kind];
+    const { commands } = await runWork(work);
+    const changed = await runWork(work, gesture);
+    assert.notDeepEqual(changed.commands, commands);
+    inspect(commands, changed.commands);
+  });
+}
+
+study("moon-phases", (marks, changed) => {
+  const discs = marks.filter((c) => c.type === "ellipse"),
+    lit = marks.filter((c) => c.closed);
+  assert.equal(discs.length, 9);
+  assert.equal(lit.length, 7);
+  for (const [i, c] of lit.entries()) {
+    const { x } = center(discs[i + 1]),
+      r = discs[i + 1].box.width / 2;
+    const [top, limb, bottom, edge] = c.points;
+    near(top.x, x);
+    near(bottom.x, x);
+    near(limb.x - x, i < 4 ? r : -r);
+    near(edge.x - x, (i < 4 ? r : -r) * Math.cos(((i + 1) * Math.PI) / 4));
+    assert.ok(c.fill && limb.inDy < 0 && edge.inDy > 0);
+  }
+  assert.ok(changed[0].box.width < discs[0].box.width);
+});
+
+study("seed-section", ([coat, inner, left, right, root], changed) => {
+  for (const part of [coat, inner, left, right, root])
+    assert.ok(part.closed && part.points.some((a) => a.outDx));
+  assert.ok(span(coat) > span(inner) && span(coat, "y") > span(inner, "y"));
+  assert.ok(
+    Math.max(...left.points.map((a) => a.x)) <
+      Math.min(...right.points.map((a) => a.x)),
+  );
+  assert.ok(root.points[2].x > Math.max(...coat.points.map((a) => a.x)));
+  assert.ok(span(changed[4], "y") > span(root, "y"));
+});
+
+study("wing-veins", (marks, changed) => {
+  const wings = marks.filter((c) => c.points?.length === 18);
+  assert.equal(wings.length, 4);
+  const thorax = center(marks.at(-2));
+  for (const [front, back] of [
+    [wings[0], wings[1]],
+    [wings[2], wings[3]],
+  ]) {
+    assert.ok(span(front) > span(back));
+    assert.ok(front.points[0].y < thorax.y && back.points[0].y > thorax.y);
+  }
+  near(wings[0].points[0].x + wings[2].points[0].x, 2 * thorax.x);
+  const cells = marks.filter((c) => c.closed && c.points.length === 4);
+  assert.equal(cells.length, 16);
+  for (let i = 0; i < 16; i++)
+    if (i % 4) {
+      assert.deepEqual(cells[i].points[0], cells[i - 1].points[3]);
+      assert.deepEqual(cells[i].points[1], cells[i - 1].points[2]);
+    }
+  assert.ok(span(changed[0]) < span(wings[0]));
+});
+
+study("tree-cores", (marks, changed) => {
+  const rings = marks.filter((c) => c.closed);
+  const mid = (c) => (c.points[0].x + c.points[24].x) / 2;
+  assert.ok(mid(rings.at(-1)) > mid(rings[0]));
+  assert.ok(Math.abs(span(rings.at(-1)) - span(rings.at(-1), "y")) > 5);
+  const [top, bottom, strip, ...ticks] = marks.slice(1 + rings.length);
+  const [a, b] = top.points;
+  assert.ok(
+    strip.box.x > b.x &&
+      a.y < center(marks[0]).y &&
+      bottom.points[0].y > center(marks[0]).y,
+  );
+  const sample = rings
+    .map((r) => r.points[0].x)
+    .filter((x) => a.x < x && x < b.x);
+  assert.equal(ticks.length, sample.length);
+  for (const [i, x] of sample.entries())
+    near(
+      (x - a.x) / (b.x - a.x),
+      (ticks[i].points[0].x - strip.box.x) / strip.box.width,
+    );
+  const gaps = sample.slice(1).map((x, i) => x - sample[i]);
+  assert.ok(gaps.slice(1, 5).every((g) => g < gaps[0] / 2));
+  assert.ok(changed.find((c) => c.type === "rect").box.width < strip.box.width);
+});
+
+study("cloud-cycle", (marks, changed) => {
+  const [cloud, mountain, , , lake] = marks;
+  assert.ok(cloud.closed && cloud.points.some((p) => p.outDy));
+  assert.ok(mountain.closed && mountain.points.every((p) => !p.outDy));
+  assert.ok(!lake.closed && lake.points[0].outDy * lake.points[1].outDy < 0);
+  assert.ok(
+    cloud.points[0].y < mountain.points[1].y &&
+      mountain.points[1].y < lake.points[0].y,
+  );
+  assert.deepEqual(marks.slice(7, 11).map(direction), [-1, -1, 1, 1]);
+  assert.ok(span(changed[7], "y") > span(marks[7], "y"));
+});
+
+study("rock-cutaway", (marks, changed) => {
+  const beds = marks.filter((c) => c.closed);
+  const [a, b] = marks.at(-1).points;
+  assert.ok(a.x > b.x && a.y < b.y);
+  const faultX = (y) => a.x + ((b.x - a.x) * (y - a.y)) / (b.y - a.y);
+  const shift = beds[4].points[0].y - beds[0].points[0].y;
+  assert.ok(shift > 0);
+  for (let i = 0; i < 4; i++) {
+    const left = beds[i].points,
+      right = beds[i + 4].points;
+    for (const [j, p] of left.entries()) {
+      near(right[j].y - p.y, shift);
+      assert.ok(p.x < faultX(p.y) && right[j].x > faultX(right[j].y));
+    }
+  }
+  assert.deepEqual(
+    marks.filter((c) => c.points?.length === 3).map(direction),
+    [-1, 1],
+  );
+  assert.ok(changed[13].points[0].y - changed[0].points[0].y > shift);
+});
+
+study("leaf-miner", (marks, changed) => {
+  assert.ok(marks[0].closed);
+  const trail = marks.filter((c) => c.lineCap === "round");
+  assert.ok(trail.length > 2 && trail.at(-1).stroke > trail[0].stroke * 5);
+  for (const [i, c] of trail.slice(1).entries()) {
+    assert.deepEqual(c.points[0], trail[i].points[1]);
+    assert.ok(c.stroke > trail[i].stroke);
+  }
+  const [pouch, hole] = marks.slice(-2);
+  assert.deepEqual(center(pouch), center(hole));
+  assert.equal(hole.fill, "#0c0c15");
+  assert.ok(pouch.box.width > hole.box.width);
+  assert.deepEqual(center(changed.at(-1)), { x: 960, y: 384 });
+});
+
+study("river-bends", (marks, changed) => {
+  assert.deepEqual(marks[0].points, marks[1].points);
+  assert.ok(marks[0].stroke > marks[1].stroke);
+  for (const [drawing, sign] of [
+    [marks, 1],
+    [changed, -1],
+  ]) {
+    const bars = drawing.filter((c) => c.closed);
+    assert.equal(bars.length, 2);
+    for (const bar of bars) {
+      const ticks = drawing.slice(
+        drawing.indexOf(bar) + 1,
+        drawing.indexOf(bar) + 6,
+      );
+      const inside = bar.points[1];
+      const d = inside.x < 600 ? sign : -sign;
+      assert.ok(bar.fill && span(bar) > span(bar, "y") * 2);
+      assert.ok(
+        ticks.every(
+          (c) => direction(c) === -d && (inside.y - c.points[0].y) * d > 0,
+        ),
+      );
+    }
+  }
+});
+
+study("pollination", (marks, changed) => {
+  const [, lobeA, lobeB, stigma] = marks;
+  assert.ok(lobeA.closed && lobeB.closed && stigma.closed);
+  assert.ok(stigma.points.length > lobeA.points.length);
+  const [wing1, wing2, body] = marks.slice(-8, -5);
+  assert.ok(
+    wing1.closed && wing2.closed && body.closed && span(body) > span(wing1),
+  );
+  const grains = changed.slice(4, -8).map((c) => center(c).x);
+  const groups = [];
+  for (const [i, x] of grains.entries()) {
+    if (i === 0 || grains[i - 1] - x > 40) groups.push(1);
+    else groups[groups.length - 1]++;
+  }
+  assert.deepEqual(groups, [6, 5, 4, 3, 2]);
+  assert.ok(
+    changed[0].points[1].x > grains[0] &&
+      changed[3].points[3].x < grains.at(-1),
+  );
+});
+
+study("shadow-eclipse", (marks, changed) => {
+  assert.ok(center(marks.at(-2)).x < marks.at(-1).points[0].x);
+  const [core, sun, , disk] = changed.slice(-4);
+  const [a, b] = disk.points;
+  assert.ok(core.closed && core.fill && a.x < center(sun).x);
+  assert.ok(span(core, "y") > Math.abs(core.points[1].y - core.points[2].y));
+  for (const [i, edge] of [
+    [0, a],
+    [8, b],
+  ]) {
+    const [inner, outer] = changed.slice(i, i + 2);
+    for (const ray of [inner, outer]) {
+      const [start, end] = ray.points;
+      near(Math.abs(start.y - center(sun).y), sun.box.width / 2);
+      near(
+        start.y + ((end.y - start.y) * (edge.x - start.x)) / (end.x - start.x),
+        edge.y,
+      );
+    }
+    near(inner.points[1].y, core.points[i ? 2 : 1].y);
+    assert.ok(
+      Math.abs(outer.points[1].y - center(sun).y) >
+        Math.abs(edge.y - center(sun).y),
+    );
+    assert.ok(
+      changed.slice(i + 2, i + 8).every((c) => span(c) > 0 && span(c, "y") > 0),
+    );
+  }
+});
+
+test("pen handles, closure and zero-length input", async () => {
+  for (const work of works.filter((w) => w.kind === "pen")) {
+    const open = await runWork(work, pen);
+    const flat = await runWork(work, {
+      points: pen.points.map(({ x, y }) => ({ x, y })),
+      closed: false,
+    });
+    const closed = await runWork(work, { ...pen, closed: true });
+    assert.notDeepEqual(open, flat);
+    assert.notDeepEqual(open, closed);
+    const a = { x: 400, y: 300 };
+    const same = await runWork(work, { points: [a, a], closed: false });
+    assert.ok(
+      same.commands.some(
+        (c) => c.type === "ellipse" && c.fill && c.box.width > 0,
+      ),
+    );
+  }
+});
