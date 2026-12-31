@@ -25,8 +25,8 @@ const bend = {
 };
 const swapped = {
   targets: [
-    { x: 670, y: 80, width: 450, height: 350 },
-    { x: 100, y: 220, width: 420, height: 370 },
+    { x: 706, y: 386, width: 425, height: 340 },
+    { x: 69, y: 74, width: 421, height: 370 },
   ],
 };
 
@@ -281,6 +281,18 @@ puzzle("match-silhouette", (commands) => {
   const links = commands.filter((c) => c.points && !c.closed);
   assert.equal(links.length, 1);
   const [start, end] = links[0].points;
+  // No unrelated silhouette can touch the answer stroke in either direction.
+  for (const piece of [pieces[0], pieces[1], pieces[4], pieces[5]]) {
+    const dx = end.x - start.x,
+      dy = end.y - start.y;
+    const distances = piece.points.map(
+      (p) => ((p.x - start.x) * dy - (p.y - start.y) * dx) / Math.hypot(dx, dy),
+    );
+    const clearance = (piece.stroke + links[0].stroke) / 2;
+    assert.ok(
+      Math.min(...distances) > clearance || Math.max(...distances) < -clearance,
+    );
+  }
   for (const [pt, shape] of [
     [start, pieces[2]],
     [end, pieces[3]],

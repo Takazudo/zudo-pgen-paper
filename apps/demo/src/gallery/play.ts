@@ -377,7 +377,7 @@ export const works = [
             Math.hypot(dot.x - prev.x, dot.y - prev.y),
           );
       }
-      const r = Math.max(2, spacing * 0.2);
+      const r = Math.max(5, spacing * 0.2);
       const next = dots[1];
       if (next) p.line(dots[0] ?? first, next, { stroke: 0.62 * r });
       for (const [i, dot] of dots.entries()) {
@@ -455,11 +455,19 @@ export const works = [
         for (const side of [-half, half])
           p.circle(at(0, side), 10, { stroke: 0, fill: p.color(0) });
         if (i === Math.floor(gates / 2)) {
-          p.path([at(), at(62, -84), at(62, -139)], {
+          const tip = at(62, -174);
+          const side =
+            tip.x < 18 ||
+            tip.y < 18 ||
+            tip.x > g.width - 18 ||
+            tip.y > g.height - 18
+              ? 1
+              : -1;
+          p.path([at(), at(62, side * 84), at(62, side * 139)], {
             stroke: 9,
             ink: p.color(0.8),
           });
-          p.path([at(38, -132), at(62, -174), at(86, -132)], {
+          p.path([at(38, side * 132), at(62, side * 174), at(86, side * 132)], {
             closed: true,
             fill: p.color(0.8),
             stroke: 0,
@@ -499,7 +507,9 @@ export const works = [
           const x =
             f.x +
             f.width * (j === 2 ? 0.5 : (j === 0) !== reverse ? 0.27 : 0.73);
-          const y = f.y + f.height * (j === 2 ? 0.73 : 0.3);
+          // Keep the linked pieces on the sides facing the other row.
+          const down = a.y + a.height / 2 <= b.y + b.height / 2;
+          const y = f.y + f.height * ((j === 2) === down ? 0.73 : 0.3);
           const at = (u = 0, v = 0) => ({
             x: x + u * s * 0.18,
             y: y + v * s * 0.18,
