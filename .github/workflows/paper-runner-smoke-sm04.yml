@@ -1,0 +1,195 @@
+name: Paper runner smoke sm04-05579f64-2204
+run-name: Paper runner smoke sm04-05579f64-2204 ${{ github.sha }}
+
+on:
+  push:
+    branches: [diag/paper-runner-smoke-sm04-05579f64-2204-1260]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paper-runner-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    # Static proposal only. No qualified runner or new execution approval.
+    if: >-
+      github.repository == 'Takazudo/zudo-pgen-paper' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/diag/paper-runner-smoke-sm04-05579f64-2204-1260' &&
+      github.event.created && !github.event.deleted && !github.event.forced &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_number == '1' && github.run_attempt == '1'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require just the two additions on frozen S0
+        run: |
+          set -euo pipefail
+          base=6b5dfff69025d316207893ca3f742afeeb8c5a7b
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$base"
+          test "$(git diff --no-renames --name-status "$base" HEAD)" = "$(printf 'A\t.github/workflows/paper-runner-smoke-sm04.yml\nA\tscripts/diagnostics/paper-runner-smoke.mjs')"
+          test "$(git ls-tree HEAD -- .github/workflows/paper-runner-smoke-sm04.yml scripts/diagnostics/paper-runner-smoke.mjs | grep -c '^100644 blob ')" = 2
+          echo '8f3f484b6f4db5b7aa5dd1771f0d246ec7b976b3b80cc875be00d3912ce77002  scripts/diagnostics/paper-runner-smoke.mjs' | sha256sum --check
+          echo 'b2ad067d331ef893e5506742c50490c50dd33353f7e1177ce15f83efd9c42f6c  package-lock.json' | sha256sum --check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - name: Prepare the package and demo worker before measurement
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = v26.15.0
+          test "$(npm --version)" = 11.21.3
+          node scripts/diagnostics/paper-runner-smoke.mjs --self-test
+          npm ci --no-audit --no-fund --fetch-retries=0
+          npm run build:package
+          cd apps/demo
+          node ../prepare.mjs
+          node prepare.mjs
+          ../../node_modules/.bin/zfb build --strict-broken
+      - name: Install the locked full Chromium build
+        timeout-minutes: 3
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: node node_modules/playwright-core/cli.js install --no-shell chromium
+      - name: Verify tracked build tree
+        id: clean
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          code=0
+          git diff --exit-code --quiet HEAD >/dev/null 2>&1 || code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Qualify this allocation only
+        id: hosted
+        timeout-minutes: 2
+        env:
+          PAPER_RUNNER: ${{ runner.environment }}
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/paper-browser
+        run: |
+          set -euo pipefail
+          code=0
+          npm_version="$(npm --version 2>/dev/null)" || code=$?
+          if (( code == 0 )); then
+            PAPER_NPM="$npm_version" node scripts/diagnostics/paper-runner-smoke.mjs --hosted >/dev/null 2>&1 || code=$?
+          else
+            echo "npm_failed=yes" >> "$GITHUB_OUTPUT"
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+      - name: Report allocation outcome
+        if: always()
+        timeout-minutes: 1
+        env:
+          CLEAN: ${{ steps.clean.outcome }}
+          DIFF_CODE: ${{ steps.clean.outputs.code }}
+          HOSTED: ${{ steps.hosted.outcome }}
+          NPM_FAILED: ${{ steps.hosted.outputs.npm_failed }}
+          EXIT_CODE: ${{ steps.hosted.outputs.code }}
+          RECEIPT: ${{ steps.hosted.outputs.receipt }}
+        run: |
+          set -euo pipefail
+          stages='guard|ffmpeg-identity-hold|imports|lock|quickjs|manifest|executable-resolution|executable-read|ffmpeg-read|guest-limits|reference|browser-policy|loopback-listen|sandboxed-launch|browser-version|page-create|page-setup|page-navigation|page-policy|page-ready|browser-close|chromium-admission|chromium-line|chromium-pressure|chromium-output|node-admission|node-line|node-pressure|node-output|complete'
+          classes='pass|missing-trusted-ffmpeg-hash|host-timeout|missing-before-launch|read-denied|read-failed|resolution-failed|sandbox-unavailable|missing-dependency|missing-executable|access-denied|browser-exited|version-mismatch|policy-mismatch|admission-inconclusive|unclassified|assertion|missing-counter|capacity|invalid-counter|throttling|steal|pressure|busy|short-interval|read-error'
+          header="^stage=($stages) class=($classes) runtime=(none|node|chromium) signal=(none|off-origin|page-crash|page-error|policy-violation|cleanup-failure)"
+          outcome='(none|ok|vm-timeout|response-watchdog|startup-watchdog|INVALID-INPUT|INVALID-COMMAND|LIMIT-EXCEEDED|EXECUTION-FAILED|UNSUPPORTED-VERSION|CANCELLED)'
+          numeric='(na|-?[0-9]+([.][0-9]+)?)'
+          schema="$header"
+          for r in chromium node; do
+            schema+=" ${r}Intervals=([0-9]|[12][0-9]|30) ${r}Attempts=[01] ${r}Outcome=$outcome"
+            for k in cpus freeMiB diskMiB readyMs hostRoundTripMs hostTotalMs; do schema+=" $r$k=$numeric"; done
+            for g in slice total active; do
+              schema+='('
+              for k in ms throttleEvents stealTicks pressureUs busy; do schema+=" $r$g$k=$numeric"; done
+              schema+=')?'
+            done
+          done
+          schema+='$'
+          # The schema fixes field names, order and multiplicity. For success,
+          # independently check every reported metric in both runtimes.
+          valid_pass() {
+            LC_ALL=C awk '
+              function number(k, v) {
+                v = data[k]
+                if (v !~ /^(0|[1-9][0-9]*)([.][0-9]+)?$/ || v+0 > 1e12 ||
+                    v ~ /[.][0-9][0-9][0-9][0-9][0-9][0-9][0-9]/) exit 1
+                return v+0
+              }
+              function integer(k) {
+                if (data[k] !~ /^[0-9]+$/) exit 1
+                return number(k)
+              }
+              function interval(key, minimum, idle, ms, busy, pressure, rounded) {
+                ms = number(key "ms")
+                busy = number(key "busy")
+                pressure = integer(key "pressureUs")
+                rounded = int(ms + 0.5)
+                if (ms <= 0 || ms < minimum || busy > (idle ? 0.05 : 1) ||
+                    integer(key "throttleEvents") || integer(key "stealTicks") ||
+                    pressure > (idle ? 10 : 50) * (ms < rounded ? ms : rounded)) exit 1
+              }
+              function check(r, total) {
+                if (integer(r "Intervals") != 30 || integer(r "Attempts") != 1 ||
+                    data[r "Outcome"] != "ok" || integer(r "cpus") != 4 ||
+                    integer(r "freeMiB") < 4096 || integer(r "diskMiB") < 4096) exit 1
+                total = number(r "hostTotalMs")
+                if (number(r "readyMs") > total || number(r "hostRoundTripMs") > total) exit 1
+                interval(r "slice", 100, 1)
+                interval(r "total", 3000, 1)
+                interval(r "active", 0, 0)
+                if (number(r "slicems") > number(r "totalms") ||
+                    integer(r "slicepressureUs") > integer(r "totalpressureUs")) exit 1
+              }
+              {
+                if (NR != 1 || NF != 52) exit 1
+                for (i=1; i<=NF; i++) {
+                  split($i, pair, "=")
+                  data[pair[1]] = pair[2]
+                }
+                check("chromium")
+                check("node")
+              }
+            ' <<< "$RECEIPT" >/dev/null 2>&1
+          }
+          code=unknown
+          failed=1
+          inconsistent='stage=report class=inconsistent-receipt runtime=unknown'
+          if [[ "$RECEIPT" == inconsistent-receipt || "$RECEIPT" == *' class=pass '* || "$RECEIPT" == 'stage=complete '* ]]; then
+            line="$inconsistent"
+            if [[ "$CLEAN" == success && "$DIFF_CODE" == 0 && -z "$NPM_FAILED" &&
+                  "$HOSTED" == success && "$EXIT_CODE" == 0 &&
+                  ${#RECEIPT} -le 2048 && "$RECEIPT" =~ $schema &&
+                  "$RECEIPT" == 'stage=complete class=pass runtime=node signal=none '* ]] && valid_pass; then
+              line="$RECEIPT"
+              failed=0
+            fi
+          elif [[ "$CLEAN" == skipped ]]; then
+            line='stage=preparation class=not-reached runtime=none'
+          elif [[ "$CLEAN" != success ]]; then
+            line='stage=tracked-diff class=diff-error runtime=none'
+            if [[ "$DIFF_CODE" == 1 ]]; then line='stage=tracked-diff class=dirty runtime=none'; fi
+            EXIT_CODE="$DIFF_CODE"
+          elif [[ "$NPM_FAILED" == yes ]]; then
+            line='stage=npm-version class=startup runtime=none'
+          elif [[ ${#RECEIPT} -le 2048 && "$RECEIPT" =~ $schema ]]; then
+            line="$inconsistent"
+            if [[ "$HOSTED" == failure && "$EXIT_CODE" == 1 ]]; then line="$RECEIPT"; fi
+          else
+            line='stage=hosted class=missing-receipt runtime=unknown'
+          fi
+          if [[ "$EXIT_CODE" =~ ^[0-9]{1,3}$ ]]; then code="$EXIT_CODE"; fi
+          line="$line exit=$code"
+          if (( failed )); then printf '::error title=Paper smoke::%s\n' "$line"; fi
+          printf 'Paper smoke    %s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
