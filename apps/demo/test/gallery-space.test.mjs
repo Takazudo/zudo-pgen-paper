@@ -1,0 +1,364 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { works } from "../src/gallery/space.ts";
+import { runWork } from "./gallery-helpers.mjs";
+
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+function same(a, b) {
+  near(a.x, b.x);
+  near(a.y, b.y);
+}
+const center = ({ x, y, width, height }) => ({
+  x: x + width / 2,
+  y: y + height / 2,
+});
+const collinear = (a, b, c) =>
+  near((b.x - a.x) * (c.y - a.y), (b.y - a.y) * (c.x - a.x));
+const tall = { box: { x: 200, y: 40, width: 240, height: 600 } };
+const path = {
+  points: [
+    { x: 80, y: 440, outDy: -250 },
+    { x: 440, y: 360, inDx: -80 },
+    { x: 820, y: 530 },
+  ],
+  closed: false,
+};
+const targets = [
+  { x: 40, y: 250, width: 220, height: 120 },
+  { x: 810, y: 330, width: 260, height: 210 },
+];
+
+test("room openings match the window and quarter-circle leaf, with no furniture in its sweep", async () => {
+  for (const input of [undefined, tall]) {
+    const [left, right, glass, pane, leaf, arc, ...rest] = (
+      await runWork(works[0], input)
+    ).commands;
+    const [hinge, tip] = leaf.points;
+    same(hinge, left.points[0]);
+    same(tip, arc.points[0]);
+    const jamb = arc.points[1];
+    same(jamb, right.points.at(-1));
+    const radius = hinge.y - tip.y;
+    assert.ok(radius > 0);
+    near(jamb.x - hinge.x, radius);
+    near(jamb.y, hinge.y);
+    near(tip.x, hinge.x);
+    near(arc.points[0].outDx, 0.552285 * radius);
+    near(jamb.inDy, -0.552285 * radius);
+    for (const c of [glass, pane]) {
+      near(c.points[0].x, left.points.at(-1).x);
+      near(c.points[1].x, right.points[0].x);
+    }
+    const furniture = rest.filter((c) => c.box);
+    assert.ok(furniture.length >= 3);
+    for (const { box: b } of furniture)
+      assert.ok(
+        Math.hypot(Math.max(0, b.x - hinge.x), hinge.y - b.y - b.height) >
+          radius,
+      );
+  }
+});
+
+test("one long landing interrupts equal runs and rises under the supported rail", async () => {
+  for (const input of [undefined, tall]) {
+    const [steps, ...posts] = (await runWork(works[1], input)).commands;
+    const rail = posts.pop().points;
+    const [a, b, c] = steps.points;
+    const rise = a.y - b.y,
+      run = c.x - b.x;
+    assert.ok(rise > 0 && run > 0);
+    let landings = 0;
+    for (let i = 1; i < steps.points.length; i += 2) {
+      const prev = steps.points[i - 1],
+        top = steps.points[i],
+        end = steps.points[i + 1];
+      near(top.x, prev.x);
+      near(prev.y - top.y, rise);
+      near(top.y, end.y);
+      const span = end.x - top.x;
+      if (span > run * 1.5) {
+        near(span, 3 * run);
+        landings++;
+      } else near(span, run);
+    }
+    assert.equal(landings, 1);
+    assert.ok(rail[0].y > rail.at(-1).y);
+    for (const [i, post] of posts.entries()) {
+      const [bottom, top] = post.points;
+      near(bottom.x, top.x);
+      same(top, rail[i]);
+      assert.ok(bottom.y > top.y);
+    }
+  }
+});
+
+test("alternating truss diagonals meet pinned chord nodes under a centered ridge", async () => {
+  for (const input of [undefined, tall]) {
+    const [outline, ...rest] = (await runWork(works[2], input)).commands;
+    assert.ok(outline.closed);
+    const [l, ridge, r] = outline.points;
+    near(l.y, r.y);
+    near(ridge.x, (l.x + r.x) / 2);
+    assert.ok(ridge.y < l.y);
+    const web = rest.find((c) => c.points?.length > 3).points;
+    const pins = rest.filter((c) => c.type === "ellipse");
+    assert.equal(web.length, pins.length);
+    for (const [i, node] of web.entries()) {
+      same(node, center(pins[i].box));
+      if (i % 2) collinear(node.x < ridge.x ? l : r, ridge, node);
+      else near(node.y, l.y);
+    }
+    same(web[(web.length - 1) / 2], ridge);
+  }
+});
+
+test("three shadow cuts span opposite edges of the open court", async () => {
+  for (const input of [undefined, tall]) {
+    const [outer, inner, ...rest] = (await runWork(works[3], input)).commands;
+    assert.equal(inner.fill, null);
+    const { x, y, width, height } = inner.box;
+    assert.ok(
+      x > outer.box.x &&
+        y > outer.box.y &&
+        width < outer.box.width &&
+        height < outer.box.height,
+    );
+    const cuts = rest.filter((c) => c.closed).map((c) => c.points.slice(2));
+    assert.equal(cuts.length, 3);
+    assert.equal(
+      new Set(cuts.map(([a, b]) => (a.y - b.y) / (a.x - b.x))).size,
+      3,
+    );
+    for (const [a, b] of cuts) {
+      assert.ok(
+        Math.abs(a.x - b.x) === width || Math.abs(a.y - b.y) === height,
+      );
+      for (const v of [a, b])
+        assert.ok(
+          v.x >= x && v.y >= y && v.x <= x + width && v.y <= y + height,
+        );
+      assert.ok(
+        rest.some(
+          (c) =>
+            c.points.length === 2 &&
+            c.points[0].x === b.x &&
+            c.points[1].y === a.y,
+        ),
+      );
+    }
+  }
+});
+
+test("oblique tabletop and rail ends line up with four separated legs along dashed guides", async () => {
+  for (const input of [undefined, tall]) {
+    const [top, ...rest] = (await runWork(works[4], input)).commands;
+    const [a, b, c, d] = top.points;
+    near(a.y, b.y);
+    near(c.y, d.y);
+    assert.ok(d.x > a.x && d.y < a.y);
+    const parts = rest.filter((c) => c.fill);
+    assert.equal(parts.length, 6);
+    for (const i of [0, 3]) {
+      const rail = parts[i + 2].points;
+      for (const j of [0, 1]) {
+        const [l, r] = parts[i + j].points;
+        const x = (l.x + r.x) / 2;
+        near(x, rail[j].x);
+        assert.ok(l.y > rail[2].y);
+        const guides = rest.filter(
+          (c) => c.points.length === 2 && Math.abs(c.points[0].x - x) < 1e-6,
+        );
+        assert.ok(guides.length >= 3);
+        let prev = 0;
+        for (const {
+          points: [u, v],
+        } of guides) {
+          near(v.x, x);
+          assert.ok(u.y > prev && v.y > u.y && v.y < l.y);
+          prev = v.y;
+        }
+      }
+    }
+  }
+});
+
+test("double vaults spring from shared capitals and carry tapered keystones", async () => {
+  for (const input of [undefined, tall]) {
+    const { commands } = await runWork(works[5], input);
+    const capitals = commands.filter((c) => c.type === "rect" && c.fill);
+    const arches = commands.filter((c) => c.points?.length === 3);
+    const keys = commands.filter((c) => c.closed);
+    assert.equal(capitals.length, keys.length + 1);
+    assert.equal(arches.length, keys.length * 2);
+    for (const [i, key] of keys.entries()) {
+      const [l, peak, r] = arches[2 * i].points;
+      const [u, inner, v] = arches[2 * i + 1].points;
+      near(l.x, center(capitals[i].box).x);
+      near(r.x, center(capitals[i + 1].box).x);
+      near(l.y, capitals[i].box.y);
+      near(u.y, l.y);
+      near(v.y, r.y);
+      assert.ok(
+        l.outDy < 0 && r.inDy < 0 && peak.y < inner.y && u.x > l.x && v.x < r.x,
+      );
+      const [a, b, c, d] = key.points;
+      near((a.x + b.x) / 2, peak.x);
+      assert.ok(b.x - a.x > c.x - d.x && a.y < peak.y && d.y > inner.y);
+    }
+  }
+});
+
+test("stepped plinths meet the sampled ground and carry level sills", async () => {
+  const [ground, ...bays] = (await runWork(works[6])).commands;
+  const levels = new Set();
+  for (let i = 0; i < bays.length; i += 4) {
+    const [base, wall, window, sill] = bays.slice(i, i + 4);
+    const [a, b] = sill.points;
+    near(a.y, b.y);
+    near(a.y, window.box.y + window.box.height);
+    const [r, l] = base.points.slice(-2);
+    near(l.x, wall.box.x);
+    near(r.x, l.x + wall.box.width);
+    near(l.y, r.y);
+    near(l.y, wall.box.y + wall.box.height);
+    levels.add(l.y);
+    for (const point of base.points.slice(0, -2)) {
+      assert.ok(point.y > l.y);
+      assert.ok(
+        ground.points.some((v, j) => {
+          const w = ground.points[j + 1];
+          return (
+            w &&
+            point.x >= v.x &&
+            point.x <= w.x &&
+            Math.abs(
+              (point.x - v.x) * (w.y - v.y) - (point.y - v.y) * (w.x - v.x),
+            ) < 1e-6
+          );
+        }),
+      );
+    }
+  }
+  assert.ok(levels.size > 1);
+});
+
+test("curved canopy transfers every anchor and its handles to the far edge", async () => {
+  const { commands } = await runWork(works[7]);
+  const sections = commands.filter((c) => c.points?.length === 3);
+  const rear = sections[0].points,
+    front = sections.at(-1).points;
+  assert.ok(front[0].outDy < 0);
+  const ribs = commands.filter((c) => c.points?.length === 2);
+  for (const [i, node] of front.entries()) {
+    const far = rear[i];
+    near(far.x - node.x, rear[0].x - front[0].x);
+    near(far.y - node.y, rear[0].y - front[0].y);
+    assert.ok(far.x > node.x && far.y < node.y);
+    near(far.inDx, node.inDx);
+    near(far.outDy, node.outDy);
+    const beam = ribs.find(
+      (c) => c.points[0].x === node.x && c.points[0].y === node.y,
+    );
+    same(beam.points[1], far);
+  }
+  assert.equal(commands.filter((c) => c.closed).length, front.length - 1);
+});
+
+test("sight fan starts at A and divides the distance to both ends of B in equal steps", async () => {
+  for (const pair of [undefined, targets, targets.toReversed()]) {
+    const [fan, , end, ...lines] = (
+      await runWork(works[8], pair ? { targets: pair } : undefined)
+    ).commands;
+    const [eye, l, r] = fan.points;
+    if (pair) {
+      same(eye, center(pair[0]));
+      near(l.y, pair[1].y);
+      near(r.y, l.y + pair[1].height);
+      near(l.x, pair[1].x + (center(pair[1]).x > eye.x ? pair[1].width : 0));
+    }
+    same(l, end.points[0]);
+    same(r, end.points[1]);
+    same(center(lines.pop().box), eye);
+    const [origin, mid] = lines.pop().points;
+    same(origin, eye);
+    near(mid.x, (l.x + r.x) / 2);
+    near(mid.y, (l.y + r.y) / 2);
+    for (const [i, c] of lines.entries()) {
+      for (const [j, v] of c.points.entries()) {
+        const b = [l, r][j],
+          t = (i + 1) / (lines.length + 1);
+        near(v.x, eye.x + (b.x - eye.x) * t);
+        near(v.y, eye.y + (b.y - eye.y) * t);
+      }
+    }
+  }
+});
+
+test("both walls and every window recede to the selected vanishing points", async () => {
+  for (const pair of [undefined, targets, targets.toReversed()]) {
+    const { commands } = await runWork(
+      works[9],
+      pair ? { targets: pair } : undefined,
+    );
+    const [top, bottom] = commands.at(-1).points;
+    near(top.x, bottom.x);
+    const centers = commands
+      .filter((c) => c.type === "ellipse")
+      .map((c) => center(c.box));
+    assert.equal(centers.length, 2);
+    assert.ok(
+      top.x > Math.min(...centers.map((c) => c.x)) &&
+        top.x < Math.max(...centers.map((c) => c.x)),
+    );
+    for (const [i, point] of centers.entries()) {
+      if (pair) same(point, center(pair[i]));
+      const faces = commands.filter(
+        (c) =>
+          c.closed &&
+          Math.sign(c.points[1].x - c.points[0].x) ===
+            Math.sign(point.x - top.x),
+      );
+      assert.ok(faces.length >= 5);
+      same(faces[0].points[0], top);
+      same(faces[0].points[3], bottom);
+      for (const {
+        points: [a, b, c, d],
+      } of faces) {
+        collinear(a, b, point);
+        collinear(d, c, point);
+        near(a.x, d.x);
+        near(b.x, c.x);
+        assert.ok(c.y - b.y < d.y - a.y);
+      }
+    }
+  }
+});
+
+test("gestures reshape every diagram, including handle edits and closure", async () => {
+  for (const work of works) {
+    if (work.kind === "pen") {
+      const open = await runWork(work, path);
+      const points = path.points.map((a) => ({ ...a, outDy: 0 }));
+      assert.notDeepEqual(
+        await runWork(work, { ...path, points }),
+        open,
+        work.id,
+      );
+      assert.notDeepEqual(
+        await runWork(work, { ...path, closed: true }),
+        open,
+        work.id,
+      );
+      const point = { x: 260, y: 190 };
+      await runWork(work, { points: [point, point], closed: false });
+    } else {
+      const a = work.kind === "box" ? undefined : { targets };
+      const b = work.kind === "box" ? tall : { targets: targets.toReversed() };
+      assert.notDeepEqual(
+        await runWork(work, a),
+        await runWork(work, b),
+        work.id,
+      );
+    }
+  }
+});
