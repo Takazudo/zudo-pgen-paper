@@ -372,26 +372,41 @@ export const works = [
       for (const [i, a] of path.entries()) {
         const b = path[i + 1] ?? first;
         if (i === path.length - 1 && !g.closed) break;
-        for (let j = 1; j <= steps; j++) {
+        // A straight leg needs only its endpoint in the distance table.
+        const curved = a.outDx || a.outDy || b.inDx || b.inDy;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        for (let j = curved ? 1 : steps; j <= steps; j++) {
           const t = j / steps,
             u = 1 - t;
           const blend = t * t * (3 - 2 * t);
+          const bend = 3 * t * u;
           const x =
-            p.mix(a.x, b.x, blend) +
-            3 * t * u * (u * (a.outDx ?? 0) + t * (b.inDx ?? 0));
+            j === steps
+              ? b.x
+              : a.x +
+                dx * blend +
+                bend * (u * (a.outDx ?? 0) + t * (b.inDx ?? 0));
           const y =
-            p.mix(a.y, b.y, blend) +
-            3 * t * u * (u * (a.outDy ?? 0) + t * (b.inDy ?? 0));
+            j === steps
+              ? b.y
+              : a.y +
+                dy * blend +
+                bend * (u * (a.outDy ?? 0) + t * (b.inDy ?? 0));
           length += Math.hypot(x - last.x, y - last.y);
-          samples.push({ x, y, d: length });
-          last = { x, y };
+          const sample = { x, y, d: length };
+          samples.push(sample);
+          last = sample;
         }
       }
+      // Each dot precedes its ring, so one pass finds both sets of positions.
+      let cursor = 0;
       function at(t = 0) {
         const d = t * length;
-        const i = samples.findIndex((s) => s.d >= d);
-        const b = samples[i];
-        const a = samples[i - 1];
+        while (cursor < samples.length && (samples[cursor]?.d ?? 0) < d)
+          cursor++;
+        const b = samples[cursor];
+        const a = samples[cursor - 1];
         if (!a || !b) return b ?? last;
         const k = (d - a.d) / (b.d - a.d || 1);
         return { x: p.mix(a.x, b.x, k), y: p.mix(a.y, b.y, k) };
@@ -399,14 +414,42 @@ export const works = [
       const n = Math.min(24, g.count, Math.max(2, Math.floor(length / 28)));
       const r = Math.max(2, Math.min(25, (length / n) * 0.17));
       p.path(path, { closed: g.closed, stroke: 0.16 * r, opacity: 0.55 });
-      for (let i = 0; i <= n; i++) {
+      const marks = Array.from({ length: n + 1 }, (_, i) => {
         const t = i / n;
-        p.circle(at(t), r, { stroke: 0.24 * r });
         // Keep each intermediate dot 35–65% of one step behind its ring.
         // The lag peaks halfway, so successive dots move farther each step.
         const lag = i === 0 || i === n ? 0 : 0.35 + 1.2 * t * (1 - t);
         const accelerated = (i - lag) / n;
-        p.circle(at(accelerated), 0.53 * r, { fill: p.color(0.95), stroke: 0 });
+        return {
+          dot: at(accelerated),
+          ring: at(t),
+          ringRadius: r,
+          dotRadius: 0.53 * r,
+        };
+      });
+      // Distant steps can be neighbors at a hairpin. Leave up to two
+      // units of air after the ring, half its stroke and the dot (1 + .12 + .53).
+      const reach = 1.65 * r + 2;
+      for (const mark of marks.slice(1, -1)) {
+        for (const other of marks) {
+          const dx = mark.dot.x - other.ring.x;
+          if (Math.abs(dx) >= reach) continue;
+          const gap = Math.hypot(dx, mark.dot.y - other.ring.y);
+          if (gap === 0 || gap >= reach) continue;
+          const margin = Math.min(2, gap / 4);
+          const limit = Math.max(0.02, (gap - margin) / 1.65);
+          other.ringRadius = Math.min(other.ringRadius, limit);
+          mark.dotRadius = Math.min(mark.dotRadius, 0.53 * limit);
+        }
+      }
+      const fill = p.color(0.95);
+      for (const [i, mark] of marks.entries()) {
+        const { ring, ringRadius, dot, dotRadius } = mark;
+        p.circle(ring, ringRadius, { stroke: 0.24 * ringRadius });
+        p.circle(dot, i === 0 || i === n ? 0.53 * ringRadius : dotRadius, {
+          fill,
+          stroke: 0,
+        });
       }
     },
   },

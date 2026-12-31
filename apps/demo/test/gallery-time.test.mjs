@@ -182,6 +182,20 @@ test("Each key leads down a drawing column to a perpendicular stop on the timing
   }
 });
 
+function checkClearance(open, filled, label) {
+  // Include the ring's outer stroke and the dot's entire disk.
+  for (const [i, dot] of filled.entries()) {
+    if (i === 0 || i === filled.length - 1) continue;
+    for (const ring of open) {
+      const clearance = (ring.box.width + ring.stroke + dot.box.width) / 2;
+      assert.ok(
+        distance(center(ring), center(dot)) > clearance,
+        label + " dot " + i,
+      );
+    }
+  }
+}
+
 test("Accelerating dots share both ends and clear every ring on straight and handled paths", async () => {
   assert.equal(works[6].count, 8);
   for (const count of [2, 8, 13, 64]) {
@@ -207,17 +221,7 @@ test("Accelerating dots share both ends and clear every ring on straight and han
           label,
         );
       }
-      // Include the ring's outer stroke and the dot's entire disk.
-      for (let i = 1; i < n; i++) {
-        for (const ring of open) {
-          const clearance =
-            (ring.box.width + ring.stroke + filled[i].box.width) / 2;
-          assert.ok(
-            distance(center(ring), dots[i]) > clearance,
-            label + " dot " + i,
-          );
-        }
-      }
+      checkClearance(open, filled, label);
       // Chords may shorten on bends. Compare the launch and arrival, then
       // verify every acceleration step along the straight control path.
       assert.ok(
@@ -234,6 +238,68 @@ test("Accelerating dots share both ends and clear every ring on straight and han
           );
         }
       }
+    }
+  }
+});
+
+test("Sharp turns keep every dot clear without shifting the timing along the polyline", async () => {
+  const hairpin = [
+    [200, 500],
+    [1000, 200],
+    [200, 200],
+  ];
+  for (const [coords, closed, count] of [
+    [
+      [
+        [100, 500],
+        [600, 300],
+        [1000, 500],
+      ],
+      true,
+      8,
+    ],
+    [hairpin, false, 13],
+    [hairpin, false, 12],
+    [
+      [
+        [120, 520],
+        [620, 340],
+        [980, 520],
+      ],
+      true,
+      8,
+    ],
+    [hairpin.toReversed(), true, 24],
+  ]) {
+    const points = coords.map(([x, y]) => ({ x, y }));
+    const { commands } = await runWork(works[6], { points, closed }, { count });
+    const open = rings(commands).filter((c) => !c.fill);
+    const filled = rings(commands).filter((c) => c.fill);
+    assert.equal(open.length, count + 1);
+    assert.equal(filled.length, count + 1);
+    checkClearance(open, filled, "turn count " + count);
+    // With zero handles, arc length is exactly the sum of the straight legs.
+    const path = closed ? [...points, points[0]] : points;
+    const lengths = path.slice(1).map((q, i) => distance(path[i], q));
+    const step = lengths.reduce((a, b) => a + b) / count;
+    function along(d) {
+      for (const [i, length] of lengths.entries()) {
+        if (d <= length || i === lengths.length - 1) {
+          const a = path[i],
+            b = path[i + 1];
+          return {
+            x: a.x + ((b.x - a.x) * d) / length,
+            y: a.y + ((b.y - a.y) * d) / length,
+          };
+        }
+        d -= length;
+      }
+    }
+    for (let i = 0; i <= count; i++) {
+      close(distance(center(open[i]), along(i * step)), 0);
+      const t = i / count;
+      const lag = i === 0 || i === count ? 0 : 0.35 + 1.2 * t * (1 - t);
+      close(distance(center(filled[i]), along((i - lag) * step)), 0);
     }
   }
 });
