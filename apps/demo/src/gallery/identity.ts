@@ -658,7 +658,7 @@ export const works = [
         );
       };
       const n = 2 * Math.max(2, Math.min(24, Math.round(g.count / 2)));
-      const size = Math.min(39, ((length < 1 ? 120 : length) / n) * 0.72);
+      const size = Math.min(29, ((length < 1 ? 120 : length) / n) * 0.72);
       const rail = Array.from({ length: 2 * n + 1 }, (_, i) =>
         along(i / (2 * n)),
       );

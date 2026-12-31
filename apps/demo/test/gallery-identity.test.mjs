@@ -215,6 +215,11 @@ check("festival-lights", (lights, slope) => {
 check("finish-arch", (gate, slope) => {
   for (const marks of [gate, slope]) {
     const cloth = marks.slice(8);
+    if (marks === gate)
+      for (const piece of cloth) {
+        const b = bounds(piece);
+        assert.ok(b.y > piece.stroke / 2 && bottom(b) + piece.stroke / 2 < 800);
+      }
     const feet = [marks[3].box, marks[7].box];
     assert.ok(separate(...feet));
     for (const i of [0, 1]) {
