@@ -349,9 +349,13 @@ export const works = [
       p.path(ground, { stroke: 7 });
       const xs = ground.map((a) => a.x);
       const left = Math.min(...xs),
-        width = Math.max(...xs) - left;
+        right = Math.max(...xs),
+        width = right - left;
       const n = width < 32 ? 1 : Math.min(12, g.count);
-      const bay = Math.max(width, 70) / n;
+      // Share adjacent edges and use the sampled endpoint exactly.
+      // Only a collapsed profile needs a nominal frontage.
+      const edge = (i = 0) =>
+        width < 1 ? left + 70 * i : i === n ? right : left + (width * i) / n;
       // Use the upper silhouette when a street crosses itself.
       const level = (x = 0) => {
         let v = Infinity;
@@ -370,18 +374,19 @@ export const works = [
         return Number.isFinite(v) ? v : Math.min(...ground.map((a) => a.y));
       };
       for (let i = 0; i < n; i++) {
-        const x = left + bay * i,
-          u = x + bay;
+        const x = edge(i),
+          u = edge(i + 1),
+          bay = u - x;
         const base = ground
           .filter((a) => a.x > x && a.x < u)
           .sort((a, b) => a.x - b.x);
-        const floor =
-          Math.min(level(x), level(u), ...base.map((a) => a.y)) - 18;
+
         const plinth = [
           { x, y: level(x) },
           ...base.map((a) => ({ x: a.x, y: level(a.x) })),
           { x: u, y: level(u) },
         ];
+        const floor = Math.min(...plinth.map((a) => a.y)) - 18;
         p.path([...plinth, { x: u, y: floor }, { x, y: floor }], {
           closed: true,
           fill: p.color(0.82),
@@ -411,31 +416,40 @@ export const works = [
     palette: "Iris",
     count: 5,
     useEn:
-      "For a canopy sketch, draw a section and pull its handles. The roof follows the curve with a depth beam at every joint.",
+      "For a canopy sketch, draw a section and pull its handles. The roof follows the curve with beams at the main joints.",
     useJa:
-      "庇の形を検討するときに。断面を描いてハンドルを引くと、屋根が曲面になり、折れ点から奥へ梁が通ります。",
+      "庇の形を検討するときに。断面を描いてハンドルを引くと、屋根が曲面になり、主な折れ点から奥へ梁が通ります。",
     draw: function draw(p, g) {
-      const front = g.points
-        .filter(
-          (_, i) =>
-            i % Math.ceil(g.points.length / 36) === 0 ||
-            i === g.points.length - 1,
-        )
-        .map((a) => ({
+      // Read only the joints we project, including both ends. Dense
+      // strokes get fewer panels to leave time for parsing the input.
+      const size = g.points.length;
+      const dense = size > 256;
+      const joints = dense ? 8 : Math.min(size, 36);
+      const front = [];
+      for (let i = 0; i < joints; i++) {
+        const a = g.points[Math.round((i * (size - 1)) / (joints - 1))];
+        if (!a) continue;
+        front.push({
           x: 50 + 0.8 * a.x,
           y: 155 + 0.76 * a.y,
           inDx: 0.8 * (a.inDx ?? 0),
           inDy: 0.76 * (a.inDy ?? 0),
           outDx: 0.8 * (a.outDx ?? 0),
           outDy: 0.76 * (a.outDy ?? 0),
-        }));
+        });
+      }
       const start = front[0];
       if (!start) return;
       if (front.every((a) => Math.hypot(a.x - start.x, a.y - start.y) < 1))
         front.push({ ...start, x: start.x + 90 });
       const depth = (t = 0) => ({ x: 126 * t, y: -112 * t });
-      const n = Math.min(10, g.count);
+      const n = Math.min(dense ? 3 : 10, g.count);
       const offset = depth(1);
+      const light = p.color(0.2),
+        shade = p.color(0.5);
+      const brace = p.color(0.93),
+        beam = p.color(1),
+        pin = p.color(0.75);
       // Follow each cubic back along the far edge with reversed handles.
       for (const [i, a] of front.entries()) {
         const b = front[(i + 1) % front.length];
@@ -460,10 +474,11 @@ export const works = [
           {
             closed: true,
             stroke: 0,
-            fill: p.color(i % 2 ? 0.5 : 0.2),
+            fill: i % 2 ? shade : light,
             opacity: 0.32,
           },
         );
+        if (dense) continue;
         const mid = {
           x: (a.x + b.x) / 2 + (3 * (a.outDx + b.inDx)) / 8,
           y: (a.y + b.y) / 2 + (3 * (a.outDy + b.inDy)) / 8,
@@ -471,7 +486,7 @@ export const works = [
         p.line(
           mid,
           { x: mid.x + offset.x, y: mid.y + offset.y },
-          { stroke: 5, ink: p.color(0.93) },
+          { stroke: 5, ink: brace },
         );
       }
       for (let i = n; i >= 0; i--) {
@@ -490,9 +505,9 @@ export const works = [
         p.line(
           joint,
           { x: a.x + offset.x, y: a.y + offset.y },
-          { stroke: 9, ink: p.color(1) },
+          { stroke: 9, ink: beam },
         );
-        p.circle(joint, 9, { fill: p.color(0.75), stroke: 3 });
+        if (!dense) p.circle(joint, 9, { fill: pin, stroke: 3 });
       }
     },
   },

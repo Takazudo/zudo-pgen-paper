@@ -242,6 +242,72 @@ test("stepped plinths meet the sampled ground and carry level sills", async () =
   assert.ok(levels.size > 1);
 });
 
+test("every plinth stays on the grade at both ends, in either pen direction", async () => {
+  for (const right of [899, 900, 901]) {
+    for (const [low, high] of [
+      [150, 650],
+      [650, 150],
+    ]) {
+      const line = [
+        { x: 100, y: low },
+        { x: right, y: high },
+      ];
+      for (const points of [line, line.toReversed()]) {
+        const { commands } = await runWork(
+          works[6],
+          { points, closed: false },
+          { count: 7 },
+        );
+        const bases = commands.filter((c) => c.closed);
+        assert.equal(bases.length, 7);
+        const grade = (x) =>
+          220 + 0.65 * (low + ((high - low) * (x - 100)) / (right - 100));
+        assert.equal(bases[0].points[0].x, 100);
+        assert.equal(bases.at(-1).points.at(-3).x, right);
+        for (const [i, base] of bases.entries()) {
+          const a = base.points[0],
+            b = base.points.at(-3);
+          if (i) same(a, bases[i - 1].points.at(-3));
+          near(a.y, grade(a.x));
+          near(b.y, grade(b.x));
+          near(base.points.at(-1).y, Math.min(grade(a.x), grade(b.x)) - 18);
+        }
+      }
+    }
+  }
+});
+
+test("canopy preserves 36 closed joints and both ends of a dense section at maximum Count", async () => {
+  for (const size of [36, 4000]) {
+    const points = Array.from({ length: size }, (_, j) => ({
+      x: 110 + Math.floor(j / 4),
+      y: 100 + (j % 600),
+    }));
+    const closed = size === 36;
+    const { commands } = await runWork(
+      works[7],
+      { points, closed },
+      { count: 64 },
+    );
+    const sections = commands.filter((c) => c.points?.length > 4);
+    assert.ok(sections.length >= 3);
+    assert.ok(sections.every((c) => c.closed === closed));
+    const front = sections.at(-1).points;
+    if (closed) assert.equal(front.length, size);
+    else assert.ok(front.length >= 3 && front.length <= 8);
+    const ribs = commands.filter((c) => c.points?.length === 2);
+    for (const [i, a] of front.entries()) {
+      const src = points[Math.round((i * (size - 1)) / (front.length - 1))];
+      near(a.x, 50 + 0.8 * src.x);
+      near(a.y, 155 + 0.76 * src.y);
+      const rib = ribs.find(
+        (c) => c.points[0].x === a.x && c.points[0].y === a.y,
+      );
+      same(rib.points[1], sections[0].points[i]);
+    }
+  }
+});
+
 test("curved canopy transfers every anchor and its handles to the far edge", async () => {
   const { commands } = await runWork(works[7]);
   const sections = commands.filter((c) => c.points?.length === 3);
