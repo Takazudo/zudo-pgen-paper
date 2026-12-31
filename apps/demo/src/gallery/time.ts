@@ -402,7 +402,10 @@ export const works = [
       for (let i = 0; i <= n; i++) {
         const t = i / n;
         p.circle(at(t), r, { stroke: 0.24 * r });
-        const accelerated = t - 0.36 * t * (1 - t);
+        // Keep each intermediate dot 35–65% of one step behind its ring.
+        // The lag peaks halfway, so successive dots move farther each step.
+        const lag = i === 0 || i === n ? 0 : 0.35 + 1.2 * t * (1 - t);
+        const accelerated = (i - lag) / n;
         p.circle(at(accelerated), 0.53 * r, { fill: p.color(0.95), stroke: 0 });
       }
     },

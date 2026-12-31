@@ -181,30 +181,61 @@ test("Each key leads down a drawing column to a perpendicular stop on the timing
     close(l.y, r.y);
   }
 });
-test("Equal and accelerating samples follow the handled path, meeting at its ends only", async () => {
-  const { commands } = await runWork(works[6]);
-  const open = rings(commands)
-    .filter((c) => !c.fill)
-    .map(center);
-  const filled = rings(commands)
-    .filter((c) => c.fill)
-    .map(center);
-  assert.equal(open.length, 9);
-  assert.equal(filled.length, 9);
-  for (const [i, q] of filled.entries()) {
-    if (i === 0 || i === 8) close(distance(q, open[i]), 0);
-    else
+
+test("Accelerating dots share both ends and clear every ring on straight and handled paths", async () => {
+  assert.equal(works[6].count, 8);
+  for (const count of [2, 8, 13, 64]) {
+    for (const gesture of [straight, undefined]) {
+      const overrides = count === works[6].count ? {} : { count };
+      const { commands } = await runWork(works[6], gesture, overrides);
+      const label = (gesture ? "line" : "curve") + " count " + count;
+      const open = rings(commands).filter((c) => !c.fill);
+      const filled = rings(commands).filter((c) => c.fill);
+      const n = Math.min(count, 24);
+      assert.equal(open.length, n + 1, label);
+      assert.equal(filled.length, n + 1, label);
+      const dots = filled.map(center);
+      const path = commands[0].points;
+      for (const index of [0, -1]) {
+        close(distance(center(open.at(index)), path.at(index)), 0);
+        close(distance(dots.at(index), path.at(index)), 0);
+      }
+      // Both test paths advance monotonically in x.
+      for (let i = 1; i < n; i++) {
+        assert.ok(
+          center(open[i - 1]).x < dots[i].x && dots[i].x < center(open[i]).x,
+          label,
+        );
+      }
+      // Include the ring's outer stroke and the dot's entire disk.
+      for (let i = 1; i < n; i++) {
+        for (const ring of open) {
+          const clearance =
+            (ring.box.width + ring.stroke + filled[i].box.width) / 2;
+          assert.ok(
+            distance(center(ring), dots[i]) > clearance,
+            label + " dot " + i,
+          );
+        }
+      }
+      // Chords may shorten on bends. Compare the launch and arrival, then
+      // verify every acceleration step along the straight control path.
       assert.ok(
-        open.every((a) => distance(a, q) > rings(commands)[0].box.width / 2),
+        distance(dots[0], dots[1]) < distance(dots[n - 1], dots[n]),
+        label,
       );
+      if (gesture === straight) {
+        open.forEach((c, i) => close(center(c).x, 50 + (800 * i) / n));
+        dots.forEach((q) => close(q.y, 190));
+        for (let i = 2; i <= n; i++) {
+          assert.ok(
+            dots[i].x - dots[i - 1].x > dots[i - 1].x - dots[i - 2].x,
+            label,
+          );
+        }
+      }
+    }
   }
-  const line = rings((await runWork(works[6], straight)).commands);
-  const dots = line.filter((c) => c.fill).map((c) => center(c).x);
-  line
-    .filter((c) => !c.fill)
-    .forEach((c, i) => close(center(c).x, 50 + 100 * i));
-  for (let i = 2; i < dots.length; i++)
-    assert.ok(dots[i] - dots[i - 1] > dots[i - 1] - dots[i - 2]);
 });
 
 test("Walking bands stay between concentric rest pairs and a closed walk adds the return trip", async () => {
