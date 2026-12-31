@@ -268,3 +268,124 @@ test("feedback returns outside the direct route and enters the negative port", a
   near(dot(delta(...plus.points), delta(...bar.points)), 0);
   near(dot(delta(...minus.points), delta(turn, port)), 0);
 });
+
+test("a non-dyadic touch is not two crossings, but a shallow cut is", async () => {
+  // x = 100 + 330t, y - 400 = 3(11t - 3)^2 - depth.
+  const trace = (depth) =>
+    runWork(works[6], {
+      closed: false,
+      points: [
+        { x: 100, y: 427 - depth, outDx: 110, outDy: -66 },
+        { x: 430, y: 592 - depth, inDx: -110, inDy: -176 },
+      ],
+    });
+  assert.equal((await trace(0)).commands.length, 2);
+  const { commands } = await trace(0.0003);
+  assert.equal(commands.length, 4);
+  const [up, down] = commands.slice(2).map((c) => c.points[0]);
+  near(up.x, 189.7);
+  near(down.x, 190.3);
+  assert.ok(up.y < 400 && down.y > 400);
+});
+
+test("crossings require opposite sides, including at the closing seam", async () => {
+  const points = [
+    { x: 100, y: 400 },
+    { x: 200, y: 300 },
+    { x: 400, y: 500 },
+    { x: 500, y: 400 },
+  ];
+  const open = await runWork(works[6], { points, closed: false });
+  assert.equal(open.commands.length, 3);
+  near(open.commands[2].points[0].x, 300);
+  const closed = await runWork(works[6], {
+    points: points.slice(0, -1),
+    closed: true,
+  });
+  assert.equal(closed.commands.length, 4);
+  near(closed.commands[2].points[0].x, 100);
+  near(closed.commands[3].points[0].x, 300);
+});
+
+test("dense traces keep both endpoints and reserve space for the guide and triangles", async () => {
+  const points = Array.from({ length: 4000 }, (_, i) => ({
+    x: 110 + (i % 1000),
+    y: 200 + (i % 300),
+  }));
+  // Check reduction in the guest. Check the three largest input sizes directly
+  // as well, keeping large VM parsing jobs out of the parallel test pool.
+  const sample = points.slice(0, 600);
+  const { commands } = await runWork(works[6], {
+    points: sample,
+    closed: false,
+  });
+  const path = commands[1].points;
+  assert.equal(path.length, 256);
+  same(path[0], sample[0]);
+  same(path.at(-1), sample.at(-1));
+  assert.ok(commands.length > 2);
+  for (const length of [3998, 3999, 4000]) {
+    const lines = [];
+    works[6].draw(
+      {
+        color: (t) => t,
+        mix: (a, b, t) => a + (b - a) * t,
+        line: (a, b) => lines.push([a, b]),
+        path: (pts) => lines.push(pts),
+      },
+      {
+        points: points.slice(0, length),
+        closed: false,
+        width: 1200,
+        height: 800,
+      },
+    );
+    assert.deepEqual(lines[0], [
+      { x: 0, y: 400 },
+      { x: 1200, y: 400 },
+    ]);
+    assert.equal(lines[1].length, 256);
+    same(lines[1][0], points[0]);
+    same(lines[1].at(-1), points[length - 1]);
+    assert.equal(lines.length, 26);
+    assert.ok(lines.flat().length <= 4000);
+  }
+});
+
+test("zero-speed knots follow the vertical or oblique trace in traversal order", async () => {
+  const vertical = Array.from({ length: 9 }, (_, i) => ({
+    x: 520,
+    y: 100 + i * 75,
+  }));
+  const small = [150, 400, 650].map((y) => ({ x: 520, y }));
+  const diagonal = small.map(({ y }) => ({ x: y + 100, y }));
+  for (const points of [
+    vertical,
+    small,
+    diagonal,
+    diagonal.toReversed(),
+    [small[0], small[1], small[1], small[2]],
+  ]) {
+    const count = points.length === 9 ? 4 : 3;
+    const { commands } = await runWork(
+      works[7],
+      { points, closed: false },
+      { count },
+    );
+    const direction = delta(points[0], points.at(-1));
+    for (let i = 0; i < count; i++) {
+      const [tangent, normal] = commands.slice(1 + 4 * i);
+      assert.ok(dot(delta(...tangent.points), direction) > 0);
+      near(dot(delta(...normal.points), direction), 0);
+      near(dot(delta(...normal.points), delta(...tangent.points)), 0);
+      if (points === vertical) same(mid(...tangent.points), points[2 * i + 1]);
+    }
+  }
+  const still = { x: 520, y: 400 };
+  const { commands } = await runWork(works[7], {
+    points: [still, still],
+    closed: false,
+  });
+  same(delta(...commands[1].points), { x: 224, y: 0 });
+  same(delta(...commands[2].points), { x: 0, y: 62 });
+});

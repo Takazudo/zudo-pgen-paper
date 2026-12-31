@@ -308,9 +308,9 @@ export const works = [
     palette: "Citrus",
     count: 12,
     useEn:
-      "For trigger practice, draw a test trace across the midline. Bend the handles to move upward and downward crossings, marked by pointing triangles.",
+      "For trigger practice, bend a test trace across the midline. Triangles track up to 24 crossings on a curve sampled at up to 256 anchors.",
     useJa:
-      "トリガーの練習用。中央線を横切る模擬波形を描き、ハンドルを曲げると、立ち上がりの上向き三角と立ち下がりの下向き三角が移動します。",
+      "トリガーの練習用。模擬波形を曲げると、中央線を横切る位置に上下の三角が移動します。最大256点に間引いた曲線の先頭24交点を表示します。",
     draw: function draw(p, g) {
       const level = g.height / 2;
       p.line(
@@ -318,22 +318,54 @@ export const works = [
         { x: g.width, y: level },
         { stroke: 8, ink: p.color(0.32) },
       );
-      p.path(g.points, { closed: g.closed, stroke: 10 });
-      let left = Math.min(24, Math.floor((3998 - g.points.length) / 3));
+      // Keep both endpoints and bound work on very dense input. Locate
+      // crossings on exactly the curve that is shown.
+      const points = [];
+      const last = g.points.length - 1;
+      const steps = Math.min(255, last);
+      for (let i = 0; i <= steps; i++) {
+        const point = g.points[Math.round((i * last) / steps)];
+        if (point) points.push(point);
+      }
+      p.path(points, { closed: g.closed, stroke: 10 });
+      let left = 24;
+      const rising = p.color(0.65),
+        falling = p.color(1);
+      const mark = (x = 0, to = 0) => {
+        const dir = to < 0 ? -1 : 1;
+        const ink = dir < 0 ? rising : falling;
+        p.path(
+          [
+            { x, y: level + dir * 19 },
+            { x: x - 16, y: level - dir * 12 },
+            { x: x + 16, y: level - dir * 12 },
+          ],
+          { closed: true, stroke: 2, fill: ink, ink },
+        );
+        left--;
+      };
       let prior = 0;
-      for (const [i, a] of g.points.entries()) {
+      for (const [i, a] of points.entries()) {
         if (left <= 0) break;
-        const b = g.points[i + 1] ?? (g.closed ? g.points[0] : undefined);
+        const b = points[i + 1] ?? (g.closed ? points[0] : undefined);
         if (!b) break;
         const y0 = a.y - level,
           y1 = y0 + (a.outDy ?? 0);
         const y3 = b.y - level,
           y2 = y3 + (b.inDy ?? 0);
         if (i === 0 && g.closed) {
-          const last = g.points.at(-1);
-          if (last)
+          const tail = points.at(-1);
+          if (tail)
             prior =
-              a.inDy || last.y - level + (last.outDy ?? 0) || last.y - level;
+              a.inDy || tail.y - level + (tail.outDy ?? 0) || tail.y - level;
+        }
+        // Straight segments need no root search.
+        if (!a.outDx && !a.outDy && !b.inDx && !b.inDy) {
+          if ((y0 || prior) * y3 < 0) {
+            mark(p.mix(a.x, b.x, y0 / (y0 - y3)), y3);
+          }
+          prior = y0 || prior;
+          continue;
         }
         // Split at vertical extrema before bracketing each crossing.
         const A = y3 - 3 * y2 + 3 * y1 - y0,
@@ -345,7 +377,9 @@ export const works = [
           if (B !== 0) cuts.push(-C / B);
         } else if (disc > 0) {
           const d = Math.sqrt(disc);
-          cuts.push((-B - d) / (2 * A), (-B + d) / (2 * A));
+          // Avoid cancellation when the derivative is nearly linear.
+          const q = -0.5 * (B + (B < 0 ? -d : d));
+          cuts.push(q / A, C / q);
         }
         const height = (t = 0) => ((A * t + 1.5 * B) * t + 3 * C) * t + y0;
         let low = 0,
@@ -354,7 +388,13 @@ export const works = [
           .filter((t) => t > 0 && t < 1)
           .sort((u, v) => u - v)
           .concat(1)) {
-          const to = high === 1 ? y3 : height(high);
+          // Roundoff at a stationary point can split a touch into two crossings.
+          const value = high === 1 ? y3 : height(high);
+          const roundoff =
+            16 *
+            Number.EPSILON *
+            (Math.abs(A) + 1.5 * Math.abs(B) + 3 * Math.abs(C) + Math.abs(y0));
+          const to = high !== 1 && Math.abs(value) <= roundoff ? 0 : value;
           if ((from || prior) * to < 0 && left > 0) {
             let l = low,
               r = high;
@@ -372,17 +412,7 @@ export const works = [
               3 * u * u * t * (a.x + (a.outDx ?? 0)) +
               3 * u * t * t * (b.x + (b.inDx ?? 0)) +
               t * t * t * b.x;
-            const dir = to < 0 ? -1 : 1;
-            const ink = p.color(dir < 0 ? 0.65 : 1);
-            p.path(
-              [
-                { x, y: level + dir * 19 },
-                { x: x - 16, y: level - dir * 12 },
-                { x: x + 16, y: level - dir * 12 },
-              ],
-              { closed: true, stroke: 2, fill: ink, ink },
-            );
-            left--;
+            mark(x, to);
           }
           prior = from || prior;
           low = high;
@@ -420,13 +450,47 @@ export const works = [
             last = u * v2 + t * v3;
           const l = u * first + t * mid,
             r = u * mid + t * last;
-          return { value: u * l + t * r, slope: r - l };
+          return {
+            value: u * l + t * r,
+            slope: r - l,
+            second: last - 2 * mid + first,
+          };
         };
         const x = axis(a.x, a.x + (a.outDx ?? 0), b.x + (b.inDx ?? 0), b.x);
         const y = axis(a.y, a.y + (a.outDy ?? 0), b.y + (b.inDy ?? 0), b.y);
-        const len = Math.hypot(x.slope, y.slope);
-        const dx = len > 1e-7 ? x.slope / len : 1,
-          dy = len > 1e-7 ? y.slope / len : 0;
+        // A handle-free knot starts with zero velocity. Use the first
+        // nonzero term of the cubic in the forward direction.
+        let vx = x.slope,
+          vy = y.slope;
+        if (!vx && !vy) {
+          vx = x.second;
+          vy = y.second;
+        }
+        if (!vx && !vy) {
+          vx = b.x - a.x;
+          vy = b.y - a.y;
+        }
+        // A repeated anchor can still have a direction on either side.
+        if (!vx && !vy) {
+          const next =
+            g.points[j + 2] ??
+            (g.closed ? g.points[(j + 2) % g.points.length] : undefined);
+          const prev =
+            g.points[j - 1] ?? (g.closed ? g.points.at(-1) : undefined);
+          vx = b.outDx ?? 0;
+          vy = b.outDy ?? 0;
+          if (!vx && !vy && next) {
+            vx = next.x - b.x;
+            vy = next.y - b.y;
+          }
+          if (!vx && !vy && prev) {
+            vx = a.x - prev.x;
+            vy = a.y - prev.y;
+          }
+        }
+        const len = Math.hypot(vx, vy);
+        const dx = len ? vx / len : 1,
+          dy = len ? vy / len : 0;
         const at = (along = 0, normal = 0) => ({
           x: x.value + dx * along - dy * normal,
           y: y.value + dy * along + dx * normal,
