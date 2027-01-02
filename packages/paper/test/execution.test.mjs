@@ -451,6 +451,41 @@ test("QuickJS groups reject non-void callbacks and discard their work", async ()
   );
 });
 
+test("guest deadline is finite and can only be tightened", async () => {
+  assert.equal(GUEST_LIMITS.timeoutMs, 200);
+  const runner = createGuestRunner(paper.createDrawingBuilder, worker);
+  for (const timeoutMs of [201, 950, Infinity, 0, -1, 1.5])
+    expectFailure(
+      await runner.run(request("", { timeoutMs })),
+      "INVALID_INPUT",
+    );
+  for (const timeoutMs of [80, 200]) {
+    const result = await runner.run(request("while (true) {}", { timeoutMs }));
+    expectFailure(result, "TIMEOUT");
+    assert.match(result.error.message, /Guest execution timed out/);
+  }
+  assert.equal((await runner.run(valid)).ok, true);
+});
+
+test("cancel a dispatched infinite job and reuse the runner", async () => {
+  const dispatched = Promise.withResolvers();
+  const runner = createGuestRunner(paper.createDrawingBuilder, () => {
+    const w = worker();
+    return {
+      ...w,
+      postMessage(data) {
+        w.postMessage(data);
+        dispatched.resolve();
+      },
+    };
+  });
+  const pending = runner.run(request("while (true) {}"));
+  await Promise.race([dispatched.promise, pending]);
+  assert.equal(runner.cancel("test"), true);
+  expectFailure(await pending, "CANCELLED");
+  assert.equal((await runner.run(valid)).ok, true);
+});
+
 test("QuickJS bounds execution and recovers after failure without partial results", async () => {
   const runner = createGuestRunner(
     paper.createDrawingBuilder ?? recorder,

@@ -93,12 +93,14 @@ Only supply plain, already decoded JSON input. Live proxies are outside this con
 | UTF-8 JSON of copied input                            | 131,072 bytes                              |
 | UTF-8 operation list and reconstructed drawing        | 300,000 bytes each                         |
 | QuickJS heap and stack                                | 6 MiB and 256 KiB                          |
-| QuickJS elapsed time                                  | 80 ms                                      |
+| QuickJS elapsed time                                  | 200 ms                                     |
 | Worker startup and response watchdogs                 | 5,500 ms and 950 ms                        |
 | Operations and saved state depth                      | 1,024 and 32                               |
 | Commands and aggregate path anchors                   | 192 and 4,000                              |
 | Coordinates, relative handles and matrix coefficients | −6,000 through 6,000                       |
 | Box dimensions, radius and stroke width               | 0.02–6,000, 0–6,000 and 0–180 respectively |
+
+The 200 ms elapsed budget covers parsing the guest program (including the copied input) and executing it. Time spent waiting for CPU counts. The 950 ms response watchdog starts when the worker is ready and includes this budget. Hosts that require the previous 80 ms ceiling can set `timeoutMs: 80`.
 
 The host can tighten `GUEST_LIMITS` using integer values. The minimum heap setting is 1 MiB. Geometry budgets can be zero. All other request limits must be positive. Stack, operation and watchdog limits are fixed. A runner accepts one active call at a time. Cancellation by ID works during startup and execution. Every outcome terminates the worker. Start the next job with the same runner to obtain a fresh worker. Late messages from the previous worker are ignored.
 

@@ -113,9 +113,9 @@ if (
 
 - Bound file bytes before decoding. Supply plain JSON with positive width and height up to 6,000, an unsigned 32-bit seed and 2–8 colors. Optional fields are box, points (2–4,000), closed, targets (1–24 boxes) and count (1–192). Only send explicitly selected geometry.
 - GUEST_LIMITS caps UTF-8 source at 12,000 bytes, copied input at 131,072 and each of the operation list and reconstructed drawing at 300,000. The host may tighten these limits.
-- QuickJS has 6 MiB of heap, 256 KiB of stack and 80 ms for parsing and execution. Startup and response watchdogs are 5,500 and 950 ms. VM limits exclude browser and host costs.
+- QuickJS has 6 MiB of heap, 256 KiB of stack and 200 ms for parsing and execution. Startup and response watchdogs are 5,500 and 950 ms. VM limits exclude browser and host costs.
 - Allow up to 1,024 operations, 32 saved states, 192 commands and 4,000 aggregate path anchors. Balance save and restore. A synchronous draw function must return undefined.
 
-These ceilings do not guarantee completion. A 4,000-anchor trial timed out once in ten runs. At 4,001, rejection or timeout can arrive first. A deadline can also preempt validation on smaller inputs. Keep the previous drawing on any failure. Show localized messages by code as plain text.
+These ceilings do not guarantee completion. Under the previous 80 ms limit, a 4,000-anchor trial timed out once in ten runs. At 4,001, rejection or timeout can arrive first. A deadline can also preempt validation on smaller inputs. Keep the previous drawing on any failure. Show localized messages by code as plain text.
 
 Only QuickJS evaluates the guest. The VM has no host callbacks, module loader, DOM, storage or network. The worker itself remains trusted. Serve a fixed bundle with a restrictive worker response policy. See the [execution guide](https://github.com/Takazudo/zudo-pgen-paper/blob/main/EXECUTION.md) for deployment boundaries.
