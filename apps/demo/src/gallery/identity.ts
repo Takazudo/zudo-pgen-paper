@@ -525,13 +525,27 @@ export const works = [
     draw: function draw(p, g) {
       const pts = g.points,
         spans = pts.length - (g.closed ? 0 : 1);
+      // Resolve relative handles once per span, even on the closing segment.
+      const controls = (i = 0) => {
+        const a = pts[i],
+          b = pts[(i + 1) % pts.length];
+        if (!a || !b) throw Error();
+        return {
+          i,
+          a,
+          b,
+          outX: a.x + (a.outDx ?? 0),
+          outY: a.y + (a.outDy ?? 0),
+          inX: b.x + (b.inDx ?? 0),
+          inY: b.y + (b.inDy ?? 0),
+        };
+      };
+      let span = controls();
       const sample = (q = 0) => {
         const i = Math.min(spans - 1, Math.floor(q)),
           t = q - i,
           u = 1 - t;
-        const a = pts[i],
-          b = pts[(i + 1) % pts.length];
-        if (!a || !b) throw Error();
+        if (span.i !== i) span = controls(i);
         // The two coordinates use the same four Bézier weights.
         const startWeight = u * u * u,
           outWeight = 3 * u * u * t,
@@ -539,15 +553,15 @@ export const works = [
           endWeight = t * t * t;
         return {
           x:
-            startWeight * a.x +
-            outWeight * (a.x + (a.outDx ?? 0)) +
-            inWeight * (b.x + (b.inDx ?? 0)) +
-            endWeight * b.x,
+            startWeight * span.a.x +
+            outWeight * span.outX +
+            inWeight * span.inX +
+            endWeight * span.b.x,
           y:
-            startWeight * a.y +
-            outWeight * (a.y + (a.outDy ?? 0)) +
-            inWeight * (b.y + (b.inDy ?? 0)) +
-            endWeight * b.y,
+            startWeight * span.a.y +
+            outWeight * span.outY +
+            inWeight * span.inY +
+            endWeight * span.b.y,
         };
       };
       // A bounded length table keeps spacing independent of anchor density.
@@ -774,11 +788,50 @@ export const works = [
     useJa:
       "共催者の控え用。A、Bの順で選ぶと向かい合う縁に翼とくちばしが分かれ、切り口を合わせると一羽になります。",
     draw: function draw(p, g) {
-      const [a, b] = g.targets;
+      // Keep the two frames intact. Separate facing edges before fitting the pair.
+      const a = { ...g.targets[0] },
+        b = { ...g.targets[1] };
       const dx = b.x - a.x + (b.width - a.width) / 2,
         dy = b.y - a.y + (b.height - a.height) / 2;
-      const vertical = Math.abs(dy) > Math.abs(dx);
+      const gap =
+        Math.max(Math.min(a.width, a.height), Math.min(b.width, b.height)) *
+        0.06;
+      const across = (a.width + b.width) / 2 + gap - Math.abs(dx),
+        down = (a.height + b.height) / 2 + gap - Math.abs(dy);
+      const vertical = across > 0 && (down <= 0 || Math.abs(dy) > Math.abs(dx));
       const dir = (vertical ? dy : dx) < 0 ? -1 : 1;
+      const axis = vertical ? "y" : "x";
+      const shift = (dir * Math.max(0, vertical ? down : across)) / 2;
+      a[axis] -= shift;
+      b[axis] += shift;
+
+      // Relative handles can put editable layer bounds outside the canvas.
+      const pad = Math.min(g.width, g.height) * 0.02;
+      const minX = Math.min(a.x, b.x),
+        minY = Math.min(a.y, b.y);
+      const width = Math.max(a.x + a.width, b.x + b.width) - minX,
+        height = Math.max(a.y + a.height, b.y + b.height) - minY;
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / width,
+        (g.height - 2 * pad) / height,
+      );
+      const origin = (start = 0, size = 0, limit = 0) =>
+        Math.max(
+          pad,
+          Math.min(
+            start + (size * (1 - scale)) / 2,
+            limit - pad - size * scale,
+          ),
+        );
+      const x0 = origin(minX, width, g.width),
+        y0 = origin(minY, height, g.height);
+      for (const t of [a, b]) {
+        t.x = x0 + (t.x - minX) * scale;
+        t.y = y0 + (t.y - minY) * scale;
+        t.width *= scale;
+        t.height *= scale;
+      }
       const r = Math.min(a.width, b.width, a.height, b.height) * 0.43;
       const dark = "#0c0c15";
       for (const left of [true, false]) {
@@ -866,7 +919,50 @@ export const works = [
     useJa:
       "展示案内用。標本の枠、説明の枠の順に選択します。枠を動かしても三つの記号で標本と記入欄を照合できます。",
     draw: function draw(p, g) {
-      const [a, b] = g.targets;
+      // Keep the two frames intact. Separate facing edges before fitting the pair.
+      const a = { ...g.targets[0] },
+        b = { ...g.targets[1] };
+      const dx = b.x - a.x + (b.width - a.width) / 2,
+        dy = b.y - a.y + (b.height - a.height) / 2;
+      const gap =
+        Math.max(Math.min(a.width, a.height), Math.min(b.width, b.height)) *
+        0.06;
+      const across = (a.width + b.width) / 2 + gap - Math.abs(dx),
+        down = (a.height + b.height) / 2 + gap - Math.abs(dy);
+      const vertical = across > 0 && (down <= 0 || Math.abs(dy) > Math.abs(dx));
+      const dir = (vertical ? dy : dx) < 0 ? -1 : 1;
+      const axis = vertical ? "y" : "x";
+      const shift = (dir * Math.max(0, vertical ? down : across)) / 2;
+      a[axis] -= shift;
+      b[axis] += shift;
+
+      // Relative handles can put editable layer bounds outside the canvas.
+      const pad = Math.min(g.width, g.height) * 0.02;
+      const minX = Math.min(a.x, b.x),
+        minY = Math.min(a.y, b.y);
+      const width = Math.max(a.x + a.width, b.x + b.width) - minX,
+        height = Math.max(a.y + a.height, b.y + b.height) - minY;
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / width,
+        (g.height - 2 * pad) / height,
+      );
+      const origin = (start = 0, size = 0, limit = 0) =>
+        Math.max(
+          pad,
+          Math.min(
+            start + (size * (1 - scale)) / 2,
+            limit - pad - size * scale,
+          ),
+        );
+      const x0 = origin(minX, width, g.width),
+        y0 = origin(minY, height, g.height);
+      for (const t of [a, b]) {
+        t.x = x0 + (t.x - minX) * scale;
+        t.y = y0 + (t.y - minY) * scale;
+        t.width *= scale;
+        t.height *= scale;
+      }
       const dark = "#0c0c15";
       const unit = Math.min(a.width, a.height, b.width, b.height);
       for (const tray of [true, false]) {

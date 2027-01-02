@@ -305,10 +305,19 @@ test("Both installations bend with handles, follow closure and survive a collaps
     const curved = { points: [{ ...a, outDy: -220 }, b], closed: false };
     const bend = await runWork(work, curved);
     assert.notDeepEqual(open.commands.slice(1), bend.commands.slice(1));
-    assert.notDeepEqual(
-      bend.commands.slice(1),
-      (await runWork(work, { ...curved, closed: true })).commands.slice(1),
-    );
+    const loop = await runWork(work, { ...curved, closed: true });
+    assert.notDeepEqual(bend.commands.slice(1), loop.commands.slice(1));
+    if (work.id === "pg-identity-festival-lights") {
+      assert.ok(loop.commands[0].closed);
+      const hooks = loop.commands
+        .filter((_, i) => i % 4 === 1)
+        .map((c) => c.points[0]);
+      const back = hooks.filter((p) => Math.abs(p.y - a.y) < 1e-6);
+      assert.ok(hooks.some((p) => p.y < a.y - 80));
+      assert.ok(back.length >= 2);
+      for (let i = 1; i < back.length; i++)
+        assert.ok(back[i].x < back[i - 1].x);
+    }
     const fallback = await runWork(work, { points: [a, a], closed: false });
     assert.ok(fallback.commands.some((c) => bounds(c).width > 0));
   }
@@ -393,3 +402,121 @@ test("Maximum pleating alternates faces around a common crease colour", async ()
     assert.deepEqual(folds[i].points[2], folds[i + 1].points[1]);
   }
 });
+
+const rectangle = { x: 69, y: 74, width: 421, height: 370 };
+const bezier = { x: 55, y: -85, width: 1090, height: 970 };
+const offset = { ...rectangle, x: rectangle.x + 50 };
+const nested = { x: 190, y: 165, width: 158, height: 180 };
+const ordinary = { x: 706, y: 386, width: 425, height: 340 };
+const pairCases = [
+  [rectangle, ordinary],
+  [ordinary, rectangle],
+  [rectangle, nested],
+  [nested, rectangle],
+  [rectangle, bezier],
+  [bezier, rectangle],
+  [rectangle, rectangle],
+  [rectangle, offset],
+  [offset, rectangle],
+  [rectangle, { ...rectangle, y: rectangle.y + 50 }],
+];
+
+// A cubic is contained in the hull of its anchors and control points.
+function painted(mark) {
+  const b =
+    mark.box ??
+    bounds({
+      points: mark.points.flatMap((p) => [
+        p,
+        { x: p.x + (p.inDx ?? 0), y: p.y + (p.inDy ?? 0) },
+        { x: p.x + (p.outDx ?? 0), y: p.y + (p.outDy ?? 0) },
+      ]),
+    });
+  return {
+    x: b.x - mark.stroke / 2,
+    y: b.y - mark.stroke / 2,
+    width: b.width + mark.stroke,
+    height: b.height + mark.stroke,
+  };
+}
+
+for (const suffix of ["linked-seals", "exhibit-key"]) {
+  test(
+    suffix + " separates overlapping layers and fits both selection orders",
+    async () => {
+      const work = works.find((w) => w.id === "pg-identity-" + suffix);
+      for (const targets of pairCases) {
+        const { commands } = await runWork(work, { targets });
+        const boxes = commands.map(painted);
+        for (const b of boxes)
+          assert.ok(
+            b.x > 0 && b.y > 0 && right(b) < 1200 && bottom(b) < 800,
+            JSON.stringify({ targets, b }),
+          );
+        const seals = suffix === "linked-seals";
+        const first = boxes[0],
+          second = boxes[seals ? 5 : 19];
+        assert.ok(separate(first, second));
+        const frames = [bounds(commands[0]), bounds(commands[seals ? 5 : 19])];
+        const scale = frames[0].width / targets[0].width;
+        assert.ok(scale > 0 && scale <= 1 + 1e-6);
+        for (const [i, frame] of frames.entries()) {
+          near(frame.width, scale * targets[i].width);
+          near(frame.height, scale * targets[i].height);
+          if (targets.includes(ordinary)) {
+            near(frame.x, targets[i].x);
+            near(frame.y, targets[i].y);
+            near(scale, 1);
+          }
+        }
+        const stacked = bottom(first) < second.y || bottom(second) < first.y;
+        const axis = stacked ? "y" : "x";
+        const forward = center(targets[0])[axis] <= center(targets[1])[axis];
+        assert.equal(center(first)[axis] < center(second)[axis], forward);
+        if (seals) {
+          const wing = commands[3].points,
+            head = commands[8].points;
+          assert.ok(
+            wing.every((p) =>
+              forward ? p[axis] <= wing[0][axis] : p[axis] >= wing[0][axis],
+            ),
+          );
+          assert.ok(
+            head.every((p) =>
+              forward ? p[axis] >= head[0][axis] : p[axis] <= head[0][axis],
+            ),
+          );
+          for (const k of ["x", "y"])
+            near(wing.at(-1)[k] - wing[0][k], head[0][k] - head.at(-1)[k]);
+        } else {
+          for (const i of [21, 23, 25]) {
+            const blank = boxes[i];
+            assert.equal(commands[i].fill, null);
+            assert.ok(
+              blank.width > 0.38 * frames[1].width &&
+                blank.height > 0.16 * frames[1].height,
+            );
+            const symbol = commands[i - 1],
+              specimen = commands[[1, 5, 12][(i - 21) / 2]];
+            assert.equal(symbol.type, specimen.type);
+            near(bounds(symbol).width, bounds(specimen).width);
+            assert.ok(right(boxes[i - 1]) < blank.x);
+            assert.ok(
+              blank.x > second.x + commands[19].stroke &&
+                blank.y > second.y + commands[19].stroke &&
+                right(blank) < right(second) - commands[19].stroke &&
+                bottom(blank) < bottom(second) - commands[19].stroke,
+            );
+            for (const [j, b] of boxes.entries()) {
+              if (j !== 19 && j !== i)
+                assert.ok(
+                  separate(blank, b),
+                  "Blank " + i + " intersects mark " + j,
+                );
+            }
+          }
+        }
+      }
+    },
+  );
+}
