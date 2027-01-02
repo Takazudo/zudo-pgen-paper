@@ -7,7 +7,7 @@ export const GUEST_LIMITS: ExecutionLimits = Object.freeze({
   maxInputBytes: 131_072,
   maxOutputBytes: 300_000,
   maxMemoryBytes: 6 * 1024 * 1024,
-  timeoutMs: 80,
+  timeoutMs: 200,
   maxCommands: 192,
   maxVertices: 4_000,
 });
