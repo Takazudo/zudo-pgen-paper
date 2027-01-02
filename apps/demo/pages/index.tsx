@@ -18,6 +18,15 @@ function Tools() {
   return (
     <aside class="tools">
       <h2>{label("Tools", "ツール")}</h2>
+      <button
+        id="works"
+        aria-haspopup="dialog"
+        aria-controls="gallery"
+        disabled
+      >
+        <i aria-hidden="true">▦</i>
+        {label("Works", "作品")}
+      </button>
       <h3>{label("Standard", "標準ツール")}</h3>
       <div id="standard" />
       <h3>{label("Collection", "コレクション")}</h3>
@@ -40,6 +49,37 @@ function Tools() {
         <div id="layers" />
       </section>
     </aside>
+  );
+}
+function Gallery() {
+  return (
+    <dialog id="gallery" aria-labelledby="galleryTitle">
+      <div class="row">
+        <h2 id="galleryTitle">{label("Works", "作品")}</h2>
+        <span class="space" />
+        <form method="dialog">
+          <button>{label("Close", "閉じる")}</button>
+        </form>
+      </div>
+      <div class="row filters">
+        <label>
+          {label("Title, use or ID", "題名・用途・ID")}
+          <input type="search" id="workSearch" />
+        </label>
+        <label>
+          {label("Category", "分類")}
+          <select id="workCategory" />
+        </label>
+        <button id="workReset">{label("Reset", "リセット")}</button>
+      </div>
+      <div class="row">
+        <p id="workStatus" role="status" />
+        <button id="workRetry" hidden>
+          {label("Retry", "再試行")}
+        </button>
+      </div>
+      <div id="workCards" />
+    </dialog>
   );
 }
 function Board() {
@@ -99,6 +139,7 @@ function Editor() {
   return (
     <aside class="editor">
       <h2 id="title" />
+      <p id="usage" hidden />
       <div class="row">
         <h3>{label("Palette", "配色")}</h3>
         <div id="palettes" />
@@ -207,6 +248,7 @@ export default function Demo() {
           <span>@takazudo/zudo-pgen-paper</span>
           <a href="/licenses.txt">{label("Licenses", "ライセンス")}</a>
         </footer>
+        <Gallery />
         <dialog id="dialog" aria-labelledby="heading">
           <h2 id="heading">{name} API</h2>
           <p>

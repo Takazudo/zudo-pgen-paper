@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { format } from "prettier";
 import { examples } from "./src/templates.ts";
+import { prepareGallery } from "./gallery.mjs";
 
 // Use the workspace formatter to remove the indentation of nested examples
 // and keep repeated root format checks clean after a local build.
@@ -14,3 +15,5 @@ writeFileSync(
   "public/examples.json",
   await format(JSON.stringify(kit), { parser: "json" }),
 );
+
+await prepareGallery();
