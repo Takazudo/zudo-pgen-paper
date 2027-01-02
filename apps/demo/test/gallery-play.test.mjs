@@ -316,7 +316,7 @@ test("marble gates use the line direction even at stationary Bézier knots", asy
   }
 });
 
-puzzle("match-silhouette", (commands) => {
+function checkShadows(commands, checkExtension = false) {
   const pieces = commands.filter((c) => c.closed);
   const signature = ({ points }) => {
     const scale =
@@ -344,6 +344,19 @@ puzzle("match-silhouette", (commands) => {
       (p) => ((p.x - start.x) * dy - (p.y - start.y) * dx) / Math.hypot(dx, dy),
     );
     const clearance = (piece.stroke + links[0].stroke) / 2;
+    // The default samples also clear the infinite line. In wide layouts
+    // the extension can cross a piece well beyond the end of the link.
+    if (!checkExtension) {
+      const length = Math.hypot(dx, dy);
+      const along = piece.points.map(
+        (p) => ((p.x - start.x) * dx + (p.y - start.y) * dy) / length,
+      );
+      if (
+        Math.min(...along) > length + clearance ||
+        Math.max(...along) < -clearance
+      )
+        continue;
+    }
     assert.ok(
       Math.min(...distances) > clearance || Math.max(...distances) < -clearance,
     );
@@ -360,9 +373,9 @@ puzzle("match-silhouette", (commands) => {
       }),
     );
   }
-});
+}
 
-puzzle("spot-change", (commands) => {
+function checkDesks(commands) {
   const count = (commands.length - 1) / 2;
   const normalize = (marks) => {
     const b = marks[0].box;
@@ -406,4 +419,98 @@ puzzle("spot-change", (commands) => {
       top.y < bottom.y &&
       bottom.y < mug.y + mug.height,
   );
-});
+}
+
+function checkPaint(commands) {
+  for (const mark of commands) {
+    const r = mark.stroke / 2;
+    const inside = (x, y) => {
+      assert.ok(
+        x >= r && x <= 1200 - r && y >= r && y <= 800 - r,
+        `Clipped at (${x}, ${y}) with stroke ${mark.stroke}`,
+      );
+    };
+    if (mark.box) {
+      const { x, y, width, height } = mark.box;
+      inside(x, y);
+      inside(x + width, y + height);
+    } else {
+      for (const p of mark.points) {
+        inside(p.x, p.y);
+        inside(p.x + p.inDx, p.y + p.inDy);
+        inside(p.x + p.outDx, p.y + p.outDy);
+      }
+    }
+  }
+}
+
+// Editable bounds of the starter rectangle stack and the Bézier layer.
+const first = swapped.targets[1];
+const echo = { x: 55, y: -85, width: 1090, height: 970 };
+for (const [suffix, check, second] of [
+  ["match-silhouette", checkShadows, 4],
+  ["spot-change", checkDesks, 19],
+]) {
+  const work = works.find((w) => w.id === "pg-play-" + suffix);
+  puzzle(suffix, (marks) => {
+    checkPaint(marks);
+    check(marks, true);
+  });
+  for (const [name, targets, split = true] of [
+    ["nested", [first, echo]],
+    ["nested reverse", [echo, first]],
+    ["identical", [echo, echo]],
+    [
+      "translated",
+      [
+        { ...first, y: -50 },
+        { ...first, x: 590, y: -50 },
+      ],
+      false,
+    ],
+    ["overlap", [first, { ...first, x: 120, y: 90 }]],
+    [
+      "wide",
+      [
+        { ...first, x: -200 },
+        { ...first, x: 1050 },
+      ],
+      false,
+    ],
+  ]) {
+    test(work.id + " " + name, async () => {
+      const { commands } = await runWork(work, { targets });
+      checkPaint(commands);
+      check(commands);
+      const a = commands[0].box,
+        b = commands[second].box;
+      assert.ok(a.x + a.width < b.x);
+      const [u, v] = targets;
+      const inset = check === checkDesks ? 0.96 : 1;
+      const scale = a.height / (inset * u.height);
+      const span = Math.max(u.x + u.width, v.x + v.width) - Math.min(u.x, v.x);
+      const height =
+        Math.max(u.y + u.height, v.y + v.height) - Math.min(u.y, v.y);
+      const fit = Math.min(1, 1200 / span, 800 / height);
+      assert.ok(scale >= 0.95 * fit && scale <= fit + 1e-6);
+      near(b.height, v.height * scale * inset);
+      near(
+        center(commands[second]).y - center(commands[0]).y,
+        (v.y - u.y + (v.height - u.height) / 2) * scale,
+      );
+      near(
+        b.x + b.width - a.x,
+        span * scale - (((1 - inset) / inset) * (a.width + b.width)) / 2,
+      );
+      for (const [box, target] of [
+        [a, u],
+        [b, v],
+      ]) {
+        const width = !split
+          ? target.width
+          : 0.48 * (check === checkDesks ? target.width : span);
+        near(box.width, width * inset * scale);
+      }
+    });
+  }
+}

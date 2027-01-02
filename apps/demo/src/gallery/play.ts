@@ -500,11 +500,30 @@ export const works = [
       "二層を選ぶとAに駒、Bに並べ替えた影が入ります。見本の線を手掛かりに、残る二組を形で結びます。",
     draw: function draw(p, g) {
       const [a, b] = g.targets;
+      const left = Math.min(a.x, b.x),
+        right = Math.max(a.x + a.width, b.x + b.width);
+      const top = Math.min(a.y, b.y),
+        bottom = Math.max(a.y + a.height, b.y + b.height);
+      const span = right - left;
       const overlap =
         Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) &&
         Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y);
-      const left = Math.min(a.x, b.x);
-      const span = Math.max(a.x + a.width, b.x + b.width) - left;
+      // Splitting overlapping panels keeps their combined bounds. Fit both
+      // together, including strokes, even when handles extend off the page.
+      const pad = Math.min(g.width, g.height) * 0.015;
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / span,
+        (g.height - 2 * pad) / (bottom - top),
+      );
+      const shift = (lo = 0, hi = 0, size = 0) =>
+        Math.max(
+          pad - lo * scale,
+          Math.min(((lo + hi) * (1 - scale)) / 2, size - pad - hi * scale),
+        );
+      const dx = shift(left, right, g.width),
+        dy = shift(top, bottom, g.height);
+      if (scale < 1 || dx || dy) p.transform([scale, 0, 0, scale, dx, dy]);
       const frames = g.targets.map((f, i) =>
         overlap ? { ...f, x: left + i * span * 0.52, width: span * 0.48 } : f,
       );
@@ -512,7 +531,11 @@ export const works = [
       const ends = [];
       for (const [i, f] of frames.entries()) {
         const s = Math.min(f.width, f.height);
-        p.rect(f, { stroke: s * 0.012, radius: s * 0.09, ink: p.color(0.75) });
+        p.rect(f, {
+          stroke: s * 0.012 * scale,
+          radius: s * 0.09,
+          ink: p.color(0.75),
+        });
         for (let j = 0; j < 3; j++) {
           const shape = (j + 2 * i) % 3;
           const x =
@@ -526,7 +549,7 @@ export const works = [
             y: y + v * s * 0.18,
           });
           const style = {
-            stroke: s * 0.022,
+            stroke: s * 0.022 * scale,
             ink: p.color(i ? 0.35 : 0),
             fill: i ? p.color(0.35) : null,
           };
@@ -572,7 +595,8 @@ export const works = [
       const [start, end] = ends;
       if (start && end)
         p.line(start, end, {
-          stroke: Math.min(a.width, b.width, a.height, b.height) * 0.018,
+          stroke:
+            Math.min(a.width, b.width, a.height, b.height) * 0.018 * scale,
           ink: p.color(0.5),
         });
     },
@@ -590,22 +614,37 @@ export const works = [
       "二層を選ぶと各枠の縦横に合わせて机の絵が変形します。大きさの違いを除いて、Bで消えたものを一つ探します。",
     draw: function draw(p, g) {
       const [a, b] = g.targets;
+      const left = Math.min(a.x, b.x),
+        right = Math.max(a.x + a.width, b.x + b.width);
+      const top = Math.min(a.y, b.y),
+        bottom = Math.max(a.y + a.height, b.y + b.height);
+      const span = right - left;
       const overlap =
-        Math.abs(a.x + a.width / 2 - b.x - b.width / 2) <
-          (a.width + b.width) / 2 &&
-        Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <
-          (a.height + b.height) / 2;
+        Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) &&
+        Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y);
+      // Splitting overlapping panels keeps their combined bounds. Fit both
+      // together, including strokes, even when handles extend off the page.
+      const pad = Math.min(g.width, g.height) * 0.015;
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / span,
+        (g.height - 2 * pad) / (bottom - top),
+      );
+      const shift = (lo = 0, hi = 0, size = 0) =>
+        Math.max(
+          pad - lo * scale,
+          Math.min(((lo + hi) * (1 - scale)) / 2, size - pad - hi * scale),
+        );
+      const dx = shift(left, right, g.width),
+        dy = shift(top, bottom, g.height);
+      if (scale < 1 || dx || dy) p.transform([scale, 0, 0, scale, dx, dy]);
       for (const [i, f] of g.targets.entries()) {
         const width = overlap ? f.width * 0.48 : f.width;
         const height = f.height;
-        const left = overlap
-          ? i
-            ? Math.max(a.x + a.width, b.x + b.width) - width
-            : Math.min(a.x, b.x)
-          : f.x;
+        const x = overlap ? (i ? right - width : left) : f.x;
         const s = Math.min(width, height);
         const at = (u = 0, v = 0) => ({
-          x: left + width * u,
+          x: x + width * u,
           y: f.y + height * v,
         });
         const box = (x = 0, y = 0, w = 0, h = 0) => ({
@@ -613,7 +652,7 @@ export const works = [
           width: w * width,
           height: h * height,
         });
-        const stroke = s * 0.018;
+        const stroke = s * 0.018 * scale;
         p.rect(box(0.02, 0.02, 0.96, 0.96), { stroke, radius: 0.06 * s });
         p.line(at(0.04, 0.76), at(0.96, 0.76), { stroke: stroke * 1.6 });
         for (const u of [0.13, 0.87])
