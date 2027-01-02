@@ -41,6 +41,18 @@ async function setup(browser, width, locale, colorScheme) {
       constructor(...args) {
         super(...args);
         window.jobs.started++;
+        const start = performance.now();
+        const receipt = (window.lastJob = {
+          readyMs: null,
+          replyMs: null,
+          status: "starting",
+        });
+        this.addEventListener("message", ({ data }) => {
+          const elapsed = performance.now() - start;
+          if (data.status === "ready") receipt.readyMs = elapsed;
+          else receipt.replyMs = elapsed;
+          receipt.status = data.status;
+        });
       }
       terminate() {
         window.jobs.ended++;
@@ -159,6 +171,7 @@ async function matrix(browser, index, width, locale, theme) {
     theme,
   );
   const key = [width, locale, theme].join("-");
+  const failures = [];
   const ja = locale === "ja";
   await shot(page, key);
   await page.click("#works");
@@ -208,10 +221,20 @@ async function matrix(browser, index, width, locale, theme) {
       assert.deepEqual(await jobs(), before);
       await page.click("#run");
       await page.waitForSelector("#stop", { state: "hidden" });
-      assert.ok(
-        await page.isEnabled("#apply"),
-        work.id + " " + (await page.textContent("#status")),
-      );
+      if (!(await page.isEnabled("#apply"))) {
+        // Preserve each failure and continue only from the unchanged committed scene.
+        const failure = {
+          key,
+          id: work.id,
+          message: await page.textContent("#status"),
+          worker: await page.evaluate(() => window.lastJob),
+        };
+        console.error(failure);
+        failures.push(failure);
+        assert.deepEqual(await save(page, "json"), initial);
+        await shot(page, key + "-failed-" + work.id);
+        continue;
+      }
       assert.ok(
         await page.evaluate(
           (img) => document.querySelector("#canvas").toDataURL() === img,
@@ -244,7 +267,14 @@ async function matrix(browser, index, width, locale, theme) {
   assert.equal(new Set(requests).size, index.length + 1);
   assert.equal(requests.length, index.length + 1);
   await finish();
-  console.log(key, index.length * 10, "works");
+  console.log(
+    key,
+    index.length * 10 - failures.length,
+    "works",
+    failures.length,
+    "failed",
+  );
+  return failures;
 }
 
 async function interactions(browser, index) {
@@ -355,10 +385,14 @@ async function interactions(browser, index) {
     for (const width of [374, 375, 760, 761, 1080, 1081])
       await boundaries(browser, width, index);
     await interactions(browser, index);
+    const failures = [];
     for (const width of [1440, 390])
       for (const locale of ["en", "ja"])
         for (const theme of ["light", "dark"])
-          await matrix(browser, index, width, locale, theme);
+          failures.push(
+            ...(await matrix(browser, index, width, locale, theme)),
+          );
+    assert.deepEqual(failures, []);
   } finally {
     await browser.close();
   }
