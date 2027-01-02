@@ -157,7 +157,7 @@ async function exercise(browser, url) {
     { x: 69, y: 74, width: 421, height: 370 },
     { x: 706, y: 386, width: 425, height: 340 },
   ]);
-  assert.equal(limits.timeoutMs, 80);
+  assert.equal(limits.timeoutMs, 200);
   assert.equal(limits.maxVertices, 4000);
   await click("apply");
   assert.equal(await stats(), "172 marks");

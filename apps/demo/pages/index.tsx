@@ -227,8 +227,8 @@ export default function Demo() {
           </p>
           <p>
             {label(
-              "Run starts a fresh QuickJS worker. Limits include 80 ms, 192 commands and 4,000 anchors. JSON and PNG contain only the committed drawing. Save JavaScript separately.",
-              "実行ごとに新しい QuickJS Worker を使います。上限は80ミリ秒、192命令、4,000頂点です。JSON と PNG は確定した作品のみ。JavaScript は別に保存します。",
+              "Run starts a fresh QuickJS worker. Limits include 200 ms, 192 commands and 4,000 anchors. JSON and PNG contain only the committed drawing. Save JavaScript separately.",
+              "実行ごとに新しい QuickJS Worker を使います。上限は200ミリ秒、192命令、4,000頂点です。JSON と PNG は確定した作品のみ。JavaScript は別に保存します。",
             )}
           </p>
           <form method="dialog">
