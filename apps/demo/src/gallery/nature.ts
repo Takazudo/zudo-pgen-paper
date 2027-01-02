@@ -499,10 +499,39 @@ export const works = [
         }
         a = b;
       }
+      // The leaf's four extremes bound the veins and the enclosed mine.
+      // Include half the outline width on each side before fitting the whole.
+      const rx = (scale * w) / 2 + 3,
+        ry = (scale * h) / 2 + 3;
+      let fit = 1;
+      if (
+        cx - rx <= 0 ||
+        cx + rx >= g.width ||
+        cy - ry <= 0 ||
+        cy + ry >= g.height
+      ) {
+        const gap = Math.min(8, g.width / 8, g.height / 8);
+        fit = Math.min(1, (g.width / 2 - gap) / rx, (g.height / 2 - gap) / ry);
+        const shift = (center = 0, radius = 0, limit = 0) => {
+          const inset = gap + fit * radius;
+          return (
+            Math.max(inset, Math.min(limit - inset, center)) - fit * center
+          );
+        };
+        p.transform([
+          fit,
+          0,
+          0,
+          fit,
+          shift(cx, rx, g.width),
+          shift(cy, ry, g.height),
+        ]);
+      }
+      // Paper transforms geometry but leaves stroke widths in drawing units.
       const green = p.color(0.32);
-      p.path(blade(), { closed: true, ink: green, stroke: 6 });
-      p.line(q(0, 0.79), q(1, 0.18), { ink: green, stroke: 5 });
-      const vein = { ink: p.color(0.57), stroke: 3 };
+      p.path(blade(), { closed: true, ink: green, stroke: 6 * fit });
+      p.line(q(0, 0.79), q(1, 0.18), { ink: green, stroke: 5 * fit });
+      const vein = { ink: p.color(0.57), stroke: 3 * fit };
       for (let i = 1; i <= 5; i++) {
         const u = i * 0.15,
           v = 0.79 - 0.61 * u;
@@ -522,7 +551,7 @@ export const works = [
         if (i)
           p.line(prev, a, {
             ink: mine,
-            stroke: widths.at(i) ?? 6,
+            stroke: (widths.at(i) ?? 6) * fit,
             lineCap: "round",
           });
         prev = a;

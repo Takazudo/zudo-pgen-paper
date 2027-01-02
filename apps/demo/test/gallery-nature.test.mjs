@@ -268,20 +268,27 @@ test("pen handles, closure and zero-length input", async () => {
 
 // A convex leaf contains a round-ended stroke if both end disks fit.
 // Check the inward distance to every chord using an independent fine mesh.
-function checkLeaf(drawing, gesture) {
+function checkLeaf(drawing, gesture, project) {
   const [leaf] = drawing.commands;
   assert.ok(leaf.closed);
   const lines = drawing.commands.filter((c) => c.lineCap === "round");
   assert.equal(lines.length, 80);
-  near(lines[0].points[0].x, gesture.points[0].x);
-  near(lines[0].points[0].y, gesture.points[0].y);
+  const start = project ? project(gesture.points[0]) : gesture.points[0];
+  near(lines[0].points[0].x, start.x);
+  near(lines[0].points[0].y, start.y);
+  checkLeafBounds(drawing);
   const disks = lines.flatMap((c) =>
     c.points.map(({ x, y }) => ({ x, y, r: c.stroke / 2 })),
   );
   const [pouch, hole] = drawing.commands.slice(-2);
   const last = gesture.closed ? gesture.points[0] : gesture.points.at(-1);
   for (const circle of [pouch, hole]) {
-    assert.deepEqual(center(circle), { x: last.x, y: last.y });
+    if (project) {
+      near(center(circle).x, project(last).x);
+      near(center(circle).y, project(last).y);
+    } else {
+      assert.deepEqual(center(circle), { x: last.x, y: last.y });
+    }
     assert.equal(circle.box.width, circle.box.height);
     disks.push({ ...center(circle), r: circle.box.width / 2 });
   }
@@ -382,5 +389,89 @@ test("leaf fits intermediate bends across groups of mine samples", async () => {
     const end = lines[8 * (i + 1) - 1].points[1];
     near(end.x, a.x);
     near(end.y, a.y);
+  }
+});
+
+// The control hull bounds every cubic, including the veins between anchors.
+function checkLeafBounds({ commands }) {
+  for (const { points, box, stroke } of commands) {
+    for (const [axis, limit] of [
+      ["x", 1200],
+      ["y", 800],
+    ]) {
+      const values = box
+        ? [box[axis], box[axis] + (axis === "x" ? box.width : box.height)]
+        : points.flatMap((p) => [
+            p[axis],
+            p[axis] + p["inD" + axis],
+            p[axis] + p["outD" + axis],
+          ]);
+      const lo = Math.min(...values) - stroke / 2,
+        hi = Math.max(...values) + stroke / 2;
+      assert.ok(
+        lo > 0 && hi < limit,
+        `${axis} bounds including stroke: ${lo} to ${hi}`,
+      );
+    }
+  }
+}
+
+test("oversized leaves keep the entire drawing in view at one scale", async () => {
+  const work = works.find((w) => w.id === "pg-nature-leaf-miner");
+  const a = { x: 150, y: 150 },
+    b = { x: 1030, y: 650 };
+  for (const points of [
+    [a, b],
+    [b, a],
+    [a, { x: b.x, y: a.y }, b, { x: a.x, y: b.y }],
+    [
+      { ...a, outDx: 540, outDy: -250 },
+      { ...b, inDx: -300, inDy: 225 },
+    ],
+    [
+      { x: 30, y: 350 },
+      { x: 600, y: 300 },
+    ],
+  ]) {
+    const closed = points.length === 4;
+    const drawing = await runWork(work, { points, closed });
+    // Give the original geometry room on all sides for a reference drawing.
+    const shifted = {
+      points: points.map((p) => ({ ...p, x: p.x + 300, y: p.y + 200 })),
+      closed,
+    };
+    const reference = await runWork(work, shifted, {
+      width: 1800,
+      height: 1200,
+    });
+    assert.equal(reference.commands[0].stroke, 6);
+    const [leaf] = drawing.commands;
+    const scale = leaf.stroke / 6;
+    assert.ok(scale > 0 && scale <= 1);
+    const project = ({ x, y }) => ({
+      x: leaf.points[0].x + (x - reference.commands[0].points[0].x) * scale,
+      y: leaf.points[0].y + (y - reference.commands[0].points[0].y) * scale,
+    });
+    assert.equal(drawing.commands.length, reference.commands.length);
+    for (const [i, original] of reference.commands.entries()) {
+      const mark = drawing.commands[i];
+      near(mark.stroke, original.stroke * scale);
+      if (original.box) {
+        near(mark.box.width, original.box.width * scale);
+        near(mark.box.height, original.box.height * scale);
+        const exit = project(center(original));
+        near(center(mark).x, exit.x);
+        near(center(mark).y, exit.y);
+      } else {
+        for (const [j, p] of original.points.entries()) {
+          const actual = mark.points[j];
+          near(actual.x, project(p).x);
+          near(actual.y, project(p).y);
+          for (const key of ["inDx", "inDy", "outDx", "outDy"])
+            near(actual[key], p[key] * scale);
+        }
+      }
+    }
+    checkLeaf(drawing, shifted, project);
   }
 });
