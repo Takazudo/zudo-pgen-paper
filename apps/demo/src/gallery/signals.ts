@@ -333,26 +333,37 @@ export const works = [
             prior = b.inDy || a.y - level + (a.outDy ?? 0) || a.y - level;
         }
       }
+      // Carry each end anchor into the next segment so a long pen
+      // trace only needs one new point and height per step.
+      let previous = points[0];
+      let heightAtEnd = (previous?.y ?? level) - level;
       for (let i = 0; i <= last && crossings.length < 24; i++) {
-        const a = points[i],
+        const a = previous,
           b = points[i + 1] ?? (g.closed ? points[0] : undefined);
         if (!a || !b) break;
-        const y0 = a.y - level,
+        const y0 = heightAtEnd,
           y3 = b.y - level;
+        previous = b;
+        heightAtEnd = y3;
         if (y0 === 0 && keep.size < 96) keep.add(i);
+        // Without vertical handles the height is monotone. Horizontal
+        // handles still affect x at a crossing, so keep those cubics.
+        if (!a.outDy && !b.inDy) {
+          if ((y0 || prior) * y3 >= 0) {
+            prior = y0 || prior;
+            continue;
+          }
+          if (!a.outDx && !b.inDx) {
+            crossings.push({ i, x: p.mix(a.x, b.x, y0 / (y0 - y3)), to: y3 });
+            prior = y0 || prior;
+            continue;
+          }
+        }
         // Skip the root search if all four control points lie on one side.
         const y1 = y0 + (a.outDy ?? 0),
           y2 = y3 + (b.inDy ?? 0);
         if (y0 * y3 > 0 && y0 * y1 > 0 && y0 * y2 > 0) {
           prior = y0;
-          continue;
-        }
-        // Straight segments need no root search.
-        if (!a.outDx && !a.outDy && !b.inDx && !b.inDy) {
-          if ((y0 || prior) * y3 < 0) {
-            crossings.push({ i, x: p.mix(a.x, b.x, y0 / (y0 - y3)), to: y3 });
-          }
-          prior = y0 || prior;
           continue;
         }
         // Split at vertical extrema before bracketing each crossing.

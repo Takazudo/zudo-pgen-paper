@@ -474,3 +474,31 @@ test("a dense closed trace keeps both sides of a crossing at its seam", async ()
   same(commands[2].points[0], { x: 50, y: 381 });
   same(commands[3].points[0], { x: 53, y: 419 });
 });
+
+test("horizontal handles move the crossing along a dense trace in either direction", async () => {
+  const points = Array.from({ length: 257 }, (_, i) => ({
+    x: i < 128 ? 120 + 2 * i : 550 + 2 * (i - 128),
+    y: i < 128 ? 560 : 240,
+  }));
+  // At t=1/2 the handles shift the straight midpoint by 3(80-16)/8.
+  points[127].outDx = 80;
+  points[128].inDx = -16;
+  const reverse = points.toReversed().map(({ x, y }) => ({ x, y }));
+  reverse[128].outDx = -16;
+  reverse[129].inDx = 80;
+  for (const [trace, tip] of [
+    [points, 381],
+    [reverse, 419],
+  ]) {
+    const { commands } = await runWork(works[6], {
+      points: trace,
+      closed: false,
+    });
+    assert.equal(commands.length, 3);
+    same(commands[2].points[0], { x: 486, y: tip });
+    const path = commands[1].points;
+    const k = path.findIndex((p) => p.outDx);
+    assert.ok(k >= 0);
+    assert.equal(path[k].outDx + path[k + 1].inDx, 64);
+  }
+});
