@@ -545,7 +545,7 @@ function checkTangentBounds({ commands }, count) {
       const radius = path.stroke / 2;
       assert.ok(radius > 0);
       for (const { x, y } of path.points)
-        assert.ok(Math.min(x, 1200 - x, y, 800 - y) >= radius);
+        assert.ok(Math.min(x, 1200 - x, y, 800 - y) >= radius + 1);
     }
     const box = mark.box;
     assert.ok(

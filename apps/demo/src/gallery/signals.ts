@@ -571,7 +571,8 @@ export const works = [
         );
         if (edge < 1) continue;
         const stroke = Math.min(8, edge / 2);
-        const inset = stroke / 2 + Math.min(1, stroke / 2);
+        // Reserve half the stroke for the cap and half for visible space.
+        const inset = stroke;
         const limit = (v = 0, c = 0, size = 0) =>
           v ? ((v > 0 ? size - c : c) - inset) / Math.abs(v) : 112;
         const reach = (u = 0, v = 0) =>
