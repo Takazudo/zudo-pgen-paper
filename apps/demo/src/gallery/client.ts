@@ -22,6 +22,7 @@ async function loadIndex(): Promise<Category[]> {
   const index = await json("/works/index.json");
   if (
     !Array.isArray(index) ||
+    index.length !== Object.keys(categories).length ||
     new Set(index.map((c) => c.slug)).size !== index.length
   )
     throw new Error("Invalid works index");
@@ -100,12 +101,10 @@ export function gallery(
       category.disabled = !total;
       const match = matches.find((m) => m.group.slug === current) ?? matches[0];
       if (!match) {
-        status.textContent = all.length
-          ? t(
-              "No matches. Try a different search.",
-              "該当なし。検索条件を変えてみてください。",
-            )
-          : t("No works yet.", "作品はまだありません。");
+        status.textContent = t(
+          "No matches. Try a different search.",
+          "該当なし。検索条件を変えてみてください。",
+        );
         return;
       }
       const { group, works } = match;

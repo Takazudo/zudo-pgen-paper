@@ -103,27 +103,32 @@ async function boundaries(browser, width, index) {
   const { page, jobs, finish } = await setup(browser, width, "en", "light");
   await page.route(
     "**/works/index.json",
+    (route) => route.fulfill({ json: index.slice(1) }),
+    { times: 1 },
+  );
+  await page.route(
+    "**/works/index.json",
     (route) => route.fulfill({ status: 503 }),
     { times: 1 },
   );
-  if (index.length)
-    await page.route(
-      "**/works/" + index[0].slug + ".json",
-      (route) => route.fulfill({ json: [{ id: "broken" }] }),
-      { times: 1 },
-    );
+  await page.route(
+    "**/works/" + index[0].slug + ".json",
+    (route) => route.fulfill({ json: [{ id: "broken" }] }),
+    { times: 1 },
+  );
   await page.click("#works");
   await page.waitForSelector("#workRetry");
   await checkLayout(page);
   await page.click("#workRetry");
-  if (index.length) {
-    await page.waitForSelector("#workRetry");
-    await page.click("#workRetry");
-    await page.waitForSelector("[data-work]");
-    await checkLayout(page);
-    await page.fill("#workSearch", index[0].works[0].useJa);
-    await page.waitForSelector("[data-work]");
-  }
+  await page.waitForSelector("#workRetry");
+  assert.equal(await page.locator("[data-work]").count(), 0);
+  await page.click("#workRetry");
+  await page.waitForSelector("#workRetry");
+  await page.click("#workRetry");
+  await page.waitForSelector("[data-work]");
+  await checkLayout(page);
+  await page.fill("#workSearch", index[0].works[0].useJa);
+  await page.waitForSelector("[data-work]");
   await page.fill("#workSearch", "____missing____");
   await page.waitForFunction(() =>
     /No /.test(document.querySelector("#workStatus").textContent),
@@ -158,12 +163,10 @@ async function matrix(browser, index, width, locale, theme) {
   await shot(page, key);
   await page.click("#works");
   await page.waitForFunction(() =>
-    /No works|まだありません|件中|Showing/.test(
-      document.querySelector("#workStatus").textContent,
-    ),
+    /件中|Showing/.test(document.querySelector("#workStatus").textContent),
   );
   await checkLayout(page);
-  assert.equal(requests.length, index.length ? 2 : 1);
+  assert.equal(requests.length, 2);
   await shot(page, key + "-gallery");
   await page.click("#gallery form button");
   await page.waitForSelector("#works:focus");
@@ -341,21 +344,17 @@ async function interactions(browser, index) {
       await api.request.get(new URL("/works/index.json", url).href)
     ).json();
     await api.close();
-    const n = index.length * 10;
-    console.log(
-      n === 0
-        ? "Empty gallery regression"
-        : n < 100
-          ? "Partial gallery regression"
-          : "Full gallery matrix",
-      n,
-    );
+    assert.equal(index.length, 10);
+    const ids = index.flatMap(({ works }) => works.map(({ id }) => id));
+    assert.equal(ids.length, 100);
+    assert.equal(new Set(ids).size, 100);
     if (process.env.EXPECT_WORKS !== undefined)
-      assert.equal(n, Number(process.env.EXPECT_WORKS));
+      assert.equal(ids.length, Number(process.env.EXPECT_WORKS));
+    console.log("Full gallery matrix", ids.length);
     if (evidence) await fs.mkdir(evidence, { recursive: true });
     for (const width of [374, 375, 760, 761, 1080, 1081])
       await boundaries(browser, width, index);
-    if (n) await interactions(browser, index);
+    await interactions(browser, index);
     for (const width of [1440, 390])
       for (const locale of ["en", "ja"])
         for (const theme of ["light", "dark"])

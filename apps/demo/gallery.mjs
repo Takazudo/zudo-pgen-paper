@@ -22,7 +22,7 @@ const modules = {
   identity: () => import("./src/gallery/identity.ts"),
 };
 
-export async function* loadWorks({ complete = false } = {}) {
+export async function* loadWorks() {
   const files = new Set();
   for (const entry of await readdir(
     new URL("./src/gallery/", import.meta.url),
@@ -38,8 +38,8 @@ export async function* loadWorks({ complete = false } = {}) {
     files.add(entry.name);
   }
   for (const [slug, load] of Object.entries(modules)) {
-    // During authoring only an absent module may be skipped. Import errors propagate.
-    if (!complete && !files.has(slug + ".ts")) continue;
+    if (!files.has(slug + ".ts"))
+      throw new Error(`Missing gallery category: ${slug}`);
     const { works } = await load();
     if (!Array.isArray(works) || works.length !== 10)
       throw new Error(`Invalid category: ${slug}`);
@@ -99,6 +99,12 @@ export async function prepareGallery() {
     index.push({ slug, works: summaries });
     files.set(slug + ".json", entries);
   }
+  if (
+    index.length !== 10 ||
+    new Set(index.flatMap(({ works }) => works.map(({ id }) => id))).size !==
+      100
+  )
+    throw new Error("Expected ten categories with 100 unique works");
   files.set("index.json", index);
   await mkdir(output, { recursive: true });
   if (!(await lstat(output)).isDirectory())

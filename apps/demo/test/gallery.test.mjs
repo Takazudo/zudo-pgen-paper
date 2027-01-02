@@ -29,13 +29,7 @@ test("installed categories are complete, with unique IDs and valid source and dr
     }
   }
   assert.equal(Object.keys(categories).length, 10);
-  if (ids.size < 100)
-    await assert.rejects(Array.fromAsync(loadWorks({ complete: true })));
-  else
-    assert.equal(
-      (await Array.fromAsync(loadWorks({ complete: true }))).length,
-      10,
-    );
+  assert.equal(ids.size, 100);
 });
 
 test("rejects unexpected paths, missing, duplicate, misclassified and malformed rows", async () => {
@@ -125,12 +119,34 @@ test("builds reconcile only their own files and never skip errors in present mod
     pathToFileURL(join(dir, "gallery.mjs"))
   );
   const out = join(dir, "public/works");
-  await prepareGallery();
+  await assert.rejects(prepareGallery(), /Missing gallery category: layout/);
+  for (const slug of Object.keys(categories)) {
+    const file = "src/gallery/" + slug + ".ts";
+    await cp(new URL("../" + file, import.meta.url), join(dir, file));
+  }
+  await mkdir(out, { recursive: true });
   await writeFile(join(out, "old.json"), "stale");
   await writeFile(join(dir, "public/keep.json"), "outside");
   await prepareGallery();
-  assert.deepEqual(await readdir(out), ["index.json"]);
-  assert.deepEqual(JSON.parse(await readFile(join(out, "index.json"))), []);
+  assert.deepEqual(
+    (await readdir(out)).sort(),
+    ["index.json", ...Object.keys(categories).map((s) => s + ".json")].sort(),
+  );
+  const index = JSON.parse(await readFile(join(out, "index.json")));
+  for (const { slug, works } of index) {
+    const entries = JSON.parse(await readFile(join(out, slug + ".json")));
+    const expected = categories[slug].ids.map(
+      (suffix) => `pg-${slug}-${suffix}`,
+    );
+    assert.deepEqual(
+      works.map((w) => w.id),
+      expected,
+    );
+    assert.deepEqual(
+      entries.map((w) => w.id),
+      expected,
+    );
+  }
   assert.equal(
     await readFile(join(dir, "public/keep.json"), "utf8"),
     "outside",
@@ -139,6 +155,18 @@ test("builds reconcile only their own files and never skip errors in present mod
   await writeFile(extra, "");
   await assert.rejects(prepareGallery(), /Unexpected gallery file/);
   await rm(extra);
-  await writeFile(join(dir, "src/gallery/layout.ts"), 'import "./missing.ts"');
-  await assert.rejects(prepareGallery(), /missing.ts/);
+  const brokenDir = join(dir, "broken");
+  await mkdir(join(brokenDir, "src/gallery"), { recursive: true });
+  for (const file of [
+    "gallery.mjs",
+    "src/templates.ts",
+    "src/gallery/types.ts",
+  ])
+    await cp(join(dir, file), join(brokenDir, file));
+  await writeFile(
+    join(brokenDir, "src/gallery/layout.ts"),
+    'import "./missing.ts"',
+  );
+  const broken = await import(pathToFileURL(join(brokenDir, "gallery.mjs")));
+  await assert.rejects(broken.prepareGallery(), /missing.ts/);
 });
