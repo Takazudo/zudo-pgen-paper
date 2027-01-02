@@ -502,3 +502,105 @@ test("horizontal handles move the crossing along a dense trace in either directi
     assert.equal(path[k].outDx + path[k + 1].inDx, 64);
   }
 });
+
+function checkTangentBounds({ commands }, count) {
+  const { points, closed } = commands[0];
+  const n = Math.min(count, 8);
+  assert.equal(commands.length, 1 + 4 * n);
+  for (let i = 0; i < n; i++) {
+    const [line, normal, square, mark] = commands.slice(1 + 4 * i);
+    const pos = ((points.length - (closed ? 0 : 1)) * (i + 0.5)) / n;
+    const j = Math.floor(pos),
+      t = pos - j,
+      u = 1 - t;
+    const a = points[j],
+      b = points[(j + 1) % points.length];
+    const c = { x: a.x + a.outDx, y: a.y + a.outDy },
+      d = { x: b.x + b.inDx, y: b.y + b.inDy };
+    const contact = center(mark),
+      tangent = delta(...line.points);
+    const derivative = {};
+    for (const axis of ["x", "y"]) {
+      near(
+        contact[axis],
+        u ** 3 * a[axis] +
+          3 * u * u * t * c[axis] +
+          3 * u * t * t * d[axis] +
+          t ** 3 * b[axis],
+      );
+      derivative[axis] =
+        u * u * (c[axis] - a[axis]) +
+        2 * u * t * (d[axis] - c[axis]) +
+        t * t * (b[axis] - d[axis]);
+    }
+    same(mid(...line.points), contact);
+    same(normal.points[0], contact);
+    assert.ok(dot(tangent, derivative) > 0);
+    near(tangent.x * derivative.y - tangent.y * derivative.x, 0);
+    near(dot(tangent, delta(...normal.points)), 0);
+    const [p, q, r] = square.points;
+    near(dot(delta(p, q), delta(q, r)), 0);
+    same(delta(p, q), delta(contact, r));
+    for (const path of [line, normal, square]) {
+      const radius = path.stroke / 2;
+      assert.ok(radius > 0);
+      for (const { x, y } of path.points)
+        assert.ok(Math.min(x, 1200 - x, y, 800 - y) >= radius);
+    }
+    const box = mark.box;
+    assert.ok(
+      box.x >= 0 &&
+        box.y >= 0 &&
+        box.x + box.width <= 1200 &&
+        box.y + box.height <= 800,
+    );
+  }
+}
+
+test("example tangents keep their Bézier contacts and painted ends in frame", async () => {
+  const work = works[7];
+  const points = (await runWork(work)).commands[0].points;
+  for (const count of [2, 4, 8, 64]) {
+    const open = await runWork(work, undefined, { count });
+    checkTangentBounds(open, count);
+    const closed = await runWork(work, { points, closed: true }, { count });
+    checkTangentBounds(closed, count);
+    for (const [i, path] of open.commands.entries()) {
+      if (i % 4 !== 1) continue;
+      const v = delta(...path.points);
+      const length = Math.hypot(v.x, v.y);
+      assert.ok(length > 100 && length <= 224 + 1e-6);
+      if (count <= 4) near(length, 224);
+    }
+  }
+});
+
+test("horizontal, vertical and bent pen traces fit annotations near each edge", async () => {
+  for (const points of [
+    [
+      { x: 8, y: 790 },
+      { x: 1192, y: 790 },
+    ],
+    [
+      { x: 10, y: 8 },
+      { x: 10, y: 792 },
+    ],
+    [
+      { x: 1190, y: 792 },
+      { x: 1190, y: 8 },
+    ],
+    [
+      { x: 8, y: 10 },
+      { x: 1192, y: 10, outDy: 35 },
+    ].reverse(),
+    [
+      { x: 24, y: 30, outDx: 260, outDy: 100 },
+      { x: 1176, y: 30, inDx: -150, inDy: -20 },
+    ],
+  ]) {
+    checkTangentBounds(
+      await runWork(works[7], { points, closed: false }, { count: 8 }),
+      8,
+    );
+  }
+});

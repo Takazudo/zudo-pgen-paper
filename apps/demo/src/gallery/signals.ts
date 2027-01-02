@@ -561,13 +561,31 @@ export const works = [
           x: x.value + dx * along - dy * normal,
           y: y.value + dy * along + dx * normal,
         });
-        p.line(at(-112), at(112), { stroke: 8 });
-        p.line(at(), at(0, 62), { stroke: 8, ink: p.color(1) });
-        p.polyline([at(18), at(18, 18), at(0, 18)], {
-          stroke: 8,
+        // Leave the curve and its contact fixed. Allow room for round
+        // caps and joins when measuring reach along each local direction.
+        const edge = Math.min(
+          x.value,
+          g.width - x.value,
+          y.value,
+          g.height - y.value,
+        );
+        if (edge < 1) continue;
+        const stroke = Math.min(8, edge / 2);
+        const inset = stroke / 2 + Math.min(1, stroke / 2);
+        const limit = (v = 0, c = 0, size = 0) =>
+          v ? ((v > 0 ? size - c : c) - inset) / Math.abs(v) : 112;
+        const reach = (u = 0, v = 0) =>
+          Math.min(limit(u, x.value, g.width), limit(v, y.value, g.height));
+        const half = Math.min(112, reach(dx, dy), reach(-dx, -dy));
+        const normal = Math.min(62, reach(-dy, dx));
+        const side = Math.min(18, half, normal, reach(dx - dy, dy + dx));
+        p.line(at(-half), at(half), { stroke });
+        p.line(at(), at(0, normal), { stroke, ink: p.color(1) });
+        p.polyline([at(side), at(side, side), at(0, side)], {
+          stroke,
           ink: p.color(1),
         });
-        p.circle(at(), 7, { stroke: 0, fill: p.color(0) });
+        p.circle(at(), Math.min(7, edge / 2), { stroke: 0, fill: p.color(0) });
       }
     },
   },
