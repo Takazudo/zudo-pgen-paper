@@ -278,19 +278,57 @@ test("every plinth stays on the grade at both ends, in either pen direction", as
 });
 
 test("plinths share boundaries and follow the upper street through a fold", async () => {
-  for (const input of [path, { ...path, closed: true }]) {
+  for (const input of [
+    path,
+    { ...path, closed: true },
+    {
+      points: [
+        { x: 170, y: 280, outDy: -220 },
+        { x: 800, y: 280 },
+      ],
+      closed: true,
+    },
+    {
+      points: [
+        { x: 105, y: 512, outDx: 276, outDy: -700 },
+        { x: 608, y: 411, inDx: -192, inDy: -427, outDx: 180, outDy: 410 },
+        { x: 1100, y: 310, inDx: -157, inDy: 565 },
+      ],
+      closed: true,
+    },
+  ]) {
     const [ground, ...bays] = (await runWork(works[6], input)).commands;
+    const xs = ground.points.map((p) => p.x);
+    const left = Math.min(...xs),
+      right = Math.max(...xs);
     const bases = bays.filter((c) => c.closed);
     assert.equal(bases.length, 7);
     for (const [i, base] of bases.entries()) {
       if (i) same(base.points[0], bases[i - 1].points.at(-3));
-      for (const { x, y } of base.points.slice(0, -2)) {
+      const start = left + ((right - left) * i) / 7;
+      const end = i === 6 ? right : left + ((right - left) * (i + 1)) / 7;
+      const outline = base.points.slice(0, -2);
+      assert.deepEqual(
+        outline.map((p) => p.x),
+        [
+          start,
+          ...xs.filter((x) => x > start && x < end).sort((a, b) => a - b),
+          end,
+        ],
+      );
+      const floor = Math.min(...outline.map((p) => p.y)) - 18;
+      same(base.points.at(-2), { x: end, y: floor });
+      same(base.points.at(-1), { x: start, y: floor });
+      for (const { x, y } of outline) {
         const heights = [];
         for (const [j, a] of ground.points.entries()) {
           const b = ground.points[j + 1];
           if (!b || (x - a.x) * (x - b.x) > 0) continue;
-          const t = (x - a.x) / (b.x - a.x);
-          heights.push((1 - t) * a.y + t * b.y);
+          if (a.x === b.x) heights.push(a.y, b.y);
+          else {
+            const t = (x - a.x) / (b.x - a.x);
+            heights.push((1 - t) * a.y + t * b.y);
+          }
         }
         near(y, Math.min(...heights));
       }

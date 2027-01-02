@@ -360,23 +360,34 @@ export const works = [
       const ordered =
         ground.every((a, i) => !i || a.x > (xs[i - 1] ?? a.x)) ||
         ground.every((a, i) => !i || a.x < (xs[i - 1] ?? a.x));
-      // Use the upper silhouette when a street crosses itself.
-      const level = (x = 0) => {
-        let v = Infinity;
-        for (let i = 0; i + 1 < ground.length; i++) {
-          const a = ground[i],
-            b = ground[i + 1];
-          if (a && b && Math.min(a.x, b.x) <= x && x <= Math.max(a.x, b.x)) {
-            v = Math.min(
-              v,
-              a.x === b.x
-                ? Math.min(a.y, b.y)
-                : a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x),
-            );
-          }
+      // Only folded streets need a height search at interior samples.
+      const cuts = new Set(ordered ? [] : xs);
+      for (let i = 0; i <= n; i++) cuts.add(edge(i));
+      const positions = [...cuts].sort((a, b) => a - b);
+      const heights = new Map();
+      // Follow the pen in either direction. Visit only cuts that the
+      // current segment crosses, keeping the uppermost intersection.
+      let first = 0;
+      for (let i = 1; i < ground.length; i++) {
+        const a = ground[i - 1],
+          b = ground[i];
+        if (!a || !b) continue;
+        const lo = Math.min(a.x, b.x),
+          hi = Math.max(a.x, b.x);
+        while (first > 0 && (positions[first - 1] ?? -Infinity) >= lo) first--;
+        while ((positions[first] ?? Infinity) < lo) first++;
+        for (let j = first; j < positions.length; j++) {
+          const x = positions[j];
+          if (x === undefined || x > hi) break;
+          const y =
+            a.x === b.x
+              ? Math.min(a.y, b.y)
+              : a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x);
+          heights.set(x, Math.min(heights.get(x) ?? Infinity, y));
         }
-        return Number.isFinite(v) ? v : Math.min(...ground.map((a) => a.y));
-      };
+      }
+      const level = (x = 0) =>
+        heights.get(x) ?? Math.min(...ground.map((a) => a.y));
       const fill = p.color(0.82),
         ink = p.color(0.4);
       let start = { x: left, y: level(left) };
