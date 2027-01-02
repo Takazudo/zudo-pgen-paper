@@ -321,16 +321,16 @@ export const works = [
     useJa:
       "街路の立面スケッチに。地盤線を曲げると、壁は鉛直、窓台は水平のまま、基壇が坂の段差を吸収します。",
     draw: function draw(p, g) {
-      const points = g.points.filter(
-        (_, i) =>
-          i % Math.ceil(g.points.length / 16) === 0 ||
-          i === g.points.length - 1,
-      );
+      const last = g.points.length - 1;
+      const step = Math.ceil(g.points.length / 16);
+      const points = [];
+      for (let i = 0; i < last; i += step) points.push(g.points[i]);
+      points.push(g.points[last]);
       const samples = [];
       const divisions = Math.min(20, Math.floor(96 / points.length));
       for (const [i, a] of points.entries()) {
         const b = points[(i + 1) % points.length];
-        if (!b || (!g.closed && i === points.length - 1)) break;
+        if (!a || !b || (!g.closed && i === points.length - 1)) break;
         for (let j = i ? 1 : 0; j <= divisions; j++) {
           const t = j / divisions,
             s = 1 - t;
@@ -356,6 +356,10 @@ export const works = [
       // Only a collapsed profile needs a nominal frontage.
       const edge = (i = 0) =>
         width < 1 ? left + 70 * i : i === n ? right : left + (width * i) / n;
+      // A strictly monotone street already has a unique height at each sample.
+      const ordered =
+        ground.every((a, i) => !i || a.x > (xs[i - 1] ?? a.x)) ||
+        ground.every((a, i) => !i || a.x < (xs[i - 1] ?? a.x));
       // Use the upper silhouette when a street crosses itself.
       const level = (x = 0) => {
         let v = Infinity;
@@ -373,28 +377,32 @@ export const works = [
         }
         return Number.isFinite(v) ? v : Math.min(...ground.map((a) => a.y));
       };
+      const fill = p.color(0.82),
+        ink = p.color(0.4);
+      let start = { x: left, y: level(left) };
       for (let i = 0; i < n; i++) {
-        const x = edge(i),
+        const x = start.x,
           u = edge(i + 1),
           bay = u - x;
         const base = ground
           .filter((a) => a.x > x && a.x < u)
           .sort((a, b) => a.x - b.x);
-
+        const end = { x: u, y: level(u) };
         const plinth = [
-          { x, y: level(x) },
-          ...base.map((a) => ({ x: a.x, y: level(a.x) })),
-          { x: u, y: level(u) },
+          start,
+          ...(ordered ? base : base.map((a) => ({ x: a.x, y: level(a.x) }))),
+          end,
         ];
+        start = end;
         const floor = Math.min(...plinth.map((a) => a.y)) - 18;
         p.path([...plinth, { x: u, y: floor }, { x, y: floor }], {
           closed: true,
-          fill: p.color(0.82),
+          fill,
           stroke: 2,
         });
         p.rect(
           { x, y: floor - 155, width: bay, height: 155 },
-          { stroke: 6, ink: p.color(0.4) },
+          { stroke: 6, ink },
         );
         p.rect(
           { x: x + 0.21 * bay, y: floor - 116, width: 0.58 * bay, height: 78 },
@@ -523,29 +531,57 @@ export const works = [
       "見通しの説明に。視点A、対象Bの順に選択。逆にすると視野の頂点が移り、等間隔の距離線も引き直されます。",
     draw: function draw(p, g) {
       const [a, b] = g.targets;
-      const eye = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
-      const dx = b.x + b.width / 2 - eye.x,
-        dy = b.y + b.height / 2 - eye.y;
+      // Control handles may extend outside the canvas. Fit both frames
+      // together, reserving room for the eye marker and the target stroke.
+      const left = Math.min(a.x, b.x),
+        top = Math.min(a.y, b.y);
+      const right = Math.max(a.x + a.width, b.x + b.width),
+        bottom = Math.max(a.y + a.height, b.y + b.height);
+      const pad = 24;
+      const scale = Math.min(
+        1,
+        (g.width - 2 * pad) / (right - left),
+        (g.height - 2 * pad) / (bottom - top),
+      );
+      const shift = (lo = 0, hi = 0, size = 0) =>
+        Math.max(
+          pad - scale * lo,
+          Math.min((size * (1 - scale)) / 2, size - pad - scale * hi),
+        );
+      const tx = shift(left, right, g.width),
+        ty = shift(top, bottom, g.height);
+      const project = (x = 0, y = 0) => ({
+        x: tx + scale * x,
+        y: ty + scale * y,
+      });
+      const x = a.x + a.width / 2,
+        y = a.y + a.height / 2;
+      const eye = project(x, y);
+      const dx = b.x + b.width / 2 - x,
+        dy = b.y + b.height / 2 - y;
       const vertical = Math.abs(dx) < Math.abs(dy);
       const target = (u = 0) =>
         vertical
-          ? { x: b.x + b.width * u, y: b.y + (dy < 0 ? 0 : b.height) }
-          : { x: b.x + (dx < 0 ? 0 : b.width), y: b.y + b.height * u };
-      const ray = (u = 0, t = 1) => ({
-        x: eye.x + t * (target(u).x - eye.x),
-        y: eye.y + t * (target(u).y - eye.y),
+          ? project(b.x + b.width * u, b.y + (dy < 0 ? 0 : b.height))
+          : project(b.x + (dx < 0 ? 0 : b.width), b.y + b.height * u);
+      const l = target(),
+        r = target(1);
+      const ray = (end = l, t = 1) => ({
+        x: eye.x + t * (end.x - eye.x),
+        y: eye.y + t * (end.y - eye.y),
       });
-      p.path([eye, target(), target(1)], {
+      p.path([eye, l, r], {
         closed: true,
         fill: p.color(0.86),
         opacity: 0.23,
         stroke: 0,
       });
-      p.path([target(), eye, target(1)], { stroke: 7 });
-      p.line(target(), target(1), { stroke: 12, ink: p.color(0.33) });
-      const n = Math.min(g.count, 16);
+      p.path([l, eye, r], { stroke: 7 });
+      p.line(l, r, { stroke: 12, ink: p.color(0.33) });
+      const n = Math.min(g.count, 16),
+        ink = p.color(0.58);
       for (let i = 1; i < n; i++)
-        p.line(ray(0, i / n), ray(1, i / n), { stroke: 4, ink: p.color(0.58) });
+        p.line(ray(l, i / n), ray(r, i / n), { stroke: 4, ink });
       p.line(eye, target(0.5), { stroke: 5 });
       p.circle(eye, 15, { stroke: 6, fill: p.color(0.67) });
     },

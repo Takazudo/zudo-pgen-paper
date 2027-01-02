@@ -277,6 +277,27 @@ test("every plinth stays on the grade at both ends, in either pen direction", as
   }
 });
 
+test("plinths share boundaries and follow the upper street through a fold", async () => {
+  for (const input of [path, { ...path, closed: true }]) {
+    const [ground, ...bays] = (await runWork(works[6], input)).commands;
+    const bases = bays.filter((c) => c.closed);
+    assert.equal(bases.length, 7);
+    for (const [i, base] of bases.entries()) {
+      if (i) same(base.points[0], bases[i - 1].points.at(-3));
+      for (const { x, y } of base.points.slice(0, -2)) {
+        const heights = [];
+        for (const [j, a] of ground.points.entries()) {
+          const b = ground.points[j + 1];
+          if (!b || (x - a.x) * (x - b.x) > 0) continue;
+          const t = (x - a.x) / (b.x - a.x);
+          heights.push((1 - t) * a.y + t * b.y);
+        }
+        near(y, Math.min(...heights));
+      }
+    }
+  }
+});
+
 test("canopy preserves 36 closed joints and both ends of a dense section at maximum Count", async () => {
   for (const size of [36, 4000]) {
     const points = Array.from({ length: size }, (_, j) => ({
@@ -403,6 +424,70 @@ test("sight fan starts at A and divides the distance to both ends of B in equal 
           t = (i + 1) / (lines.length + 1);
         near(v.x, eye.x + (b.x - eye.x) * t);
         near(v.y, eye.y + (b.y - eye.y) * t);
+      }
+    }
+  }
+});
+
+test("sight lines fit both editable frames together, including off-canvas Bézier handles", async () => {
+  const tunnel = { x: 69, y: 74, width: 421, height: 370 };
+  const echo = { x: 55, y: -85, width: 1090, height: 970 };
+  const overlap = { ...tunnel, x: 170, y: 135 };
+  const wide = { x: -160, y: 500, width: 1520, height: 330 };
+  for (const [a, b] of [
+    [tunnel, echo],
+    [echo, tunnel],
+    [echo, echo],
+    [tunnel, overlap],
+    [overlap, tunnel],
+    [tunnel, wide],
+    [wide, tunnel],
+  ]) {
+    const { commands } = await runWork(works[8], { targets: [a, b] });
+    for (const c of commands) {
+      const points = c.points ?? [
+        c.box,
+        { x: c.box.x + c.box.width, y: c.box.y + c.box.height },
+      ];
+      const margin = c.stroke / 2;
+      for (const { x, y } of points) {
+        assert.ok(
+          x > margin && x < 1200 - margin && y > margin && y < 800 - margin,
+        );
+      }
+    }
+    const [eye, l, r] = commands[0].points;
+    const scale =
+      a === echo || b === echo
+        ? 752 / 970
+        : a === wide || b === wide
+          ? 1152 / 1520
+          : 1;
+    const A = center(a),
+      B = center(b);
+    const vertical = Math.abs(B.x - A.x) < Math.abs(B.y - A.y);
+    for (const [i, p] of [l, r].entries()) {
+      const x = vertical ? b.x + i * b.width : b.x + (B.x < A.x ? 0 : b.width);
+      const y = vertical
+        ? b.y + (B.y < A.y ? 0 : b.height)
+        : b.y + i * b.height;
+      near(p.x - eye.x, (x - A.x) * scale);
+      near(p.y - eye.y, (y - A.y) * scale);
+    }
+    if (b === echo) {
+      near(l.y, 24);
+      near(r.y, 776);
+    }
+    same(center(commands.at(-1).box), eye);
+    const [origin, mid] = commands.at(-2).points;
+    same(origin, eye);
+    same(mid, { x: (l.x + r.x) / 2, y: (l.y + r.y) / 2 });
+    for (const [i, line] of commands.slice(3, -2).entries()) {
+      for (const [j, end] of [l, r].entries()) {
+        same(line.points[j], {
+          x: eye.x + ((end.x - eye.x) * (i + 1)) / 5,
+          y: eye.y + ((end.y - eye.y) * (i + 1)) / 5,
+        });
       }
     }
   }
